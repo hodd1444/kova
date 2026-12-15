@@ -61,24 +61,17 @@ impl LauncherProvider for RiotProvider {
     }
 }
 
-/// Resolves the direct game executable inside a Riot game's install folder,
-/// never returning `RiotClientServices.exe` or any Riot Client launcher binary.
+/// Resolves the top-level game entry executable inside a Riot game's install folder
+/// (e.g. `VALORANT.exe`, `LeagueClient.exe`, `LoR.exe`, `2XKO.exe`).
+/// Never returns `RiotClientServices.exe` and never picks Vanguard-protected inner binaries
+/// like `VALORANT-Win64-Shipping.exe` or `Game\League of Legends.exe` (which fail with os error 5).
 fn find_riot_game_exe(product: &str, install_dir: &str, title: &str) -> Option<String> {
     let root = Path::new(install_dir);
     let known_candidates: &[&str] = match product.to_lowercase().as_str() {
-        "valorant" => &[
-            r"ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe",
-            "VALORANT.exe",
-        ],
-        "league_of_legends" => &[
-            r"Game\League of Legends.exe",
-            "LeagueClient.exe",
-        ],
+        "valorant" => &["VALORANT.exe"],
+        "league_of_legends" => &["LeagueClient.exe"],
         "bacon" => &["LoR.exe"],
-        "lion" => &[
-            r"Lion\Binaries\Win64\Lion-Win64-Shipping.exe",
-            "2XKO.exe",
-        ],
+        "lion" => &["2XKO.exe", "Lion.exe"],
         _ => &[],
     };
 
@@ -86,6 +79,26 @@ fn find_riot_game_exe(product: &str, install_dir: &str, title: &str) -> Option<S
         let p = root.join(rel);
         if p.is_file() {
             return Some(p.to_string_lossy().to_string());
+        }
+    }
+
+    // Prefer a top-level .exe directly in install_dir (depth 1) over deep Shipping binaries
+    if let Ok(entries) = fs::read_dir(root) {
+        let mut top_exes: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.eq_ignore_ascii_case("exe"))
+                        .unwrap_or(false)
+                    && !crate::providers::is_launcher_or_helper_exe(&p.to_string_lossy())
+            })
+            .collect();
+        top_exes.sort();
+        if let Some(first) = top_exes.into_iter().next() {
+            return Some(first.to_string_lossy().to_string());
         }
     }
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.2.2 — Riot Top-Level Game Launch Fix
+
+Download **Kova_1.2.2_x64-setup.exe** for Windows x64. Quit Kova from the tray before upgrading (or use Kova's 1-click in-app updater).
+
+### Fixes
+- **Riot Games Launch Fix (`os error 5`)**: Updated Riot game discovery to always pick each game's top-level entry executable (e.g. `VALORANT.exe`, `LeagueClient.exe`, `LoR.exe`, `2XKO.exe`) instead of Vanguard-protected inner binaries (`VALORANT-Win64-Shipping.exe`, `Game\League of Legends.exe`), and automatically heals existing entries on rescan.
+
 ## v1.2.1 — Direct Launch, Non-Steam Metadata & In-App Updater
 
 Download **Kova_1.2.1_x64-setup.exe** for Windows x64. Quit Kova from the tray before upgrading (or use Kova's new 1-click in-app updater).

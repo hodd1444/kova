@@ -876,7 +876,7 @@ export function SettingsView() {
                     <ArrowUpCircle className="w-4 h-4 text-[#2DD4BF]" />
                     Updates
                     <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-[#CBD5E1]">
-                      v1.2.1
+                      v1.2.2
                     </span>
                   </h2>
                   <p className="text-[12.5px] text-[#9AA4B6] mt-0.5">

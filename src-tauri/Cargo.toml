@@ -1,6 +1,6 @@
 [package]
 name = "gamecenter"
-version = "1.2.1"
+version = "1.2.2"
 description = "Kova — Lightweight Rust desktop game library, playtime tracker, and gamer's toolbox"
 authors = ["Kova"]
 edition = "2021"

@@ -603,7 +603,13 @@ impl Database {
                 .flatten();
             let stale_launcher = existing_exe
                 .as_deref()
-                .map(crate::providers::is_launcher_or_helper_exe)
+                .map(|p| {
+                    let low = p.replace('/', "\\").to_lowercase();
+                    crate::providers::is_launcher_or_helper_exe(p)
+                        || (item.provider == "riot"
+                            && (low.ends_with("-win64-shipping.exe")
+                                || low.ends_with("\\game\\league of legends.exe")))
+                })
                 .unwrap_or(false);
 
             if stale_launcher {
