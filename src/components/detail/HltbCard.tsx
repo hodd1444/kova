@@ -4,7 +4,7 @@ import { Check, Edit3, ExternalLink, Hourglass, RefreshCw } from "lucide-react";
 import { useGameStore } from "@/store/useGameStore";
 import type { Game } from "@/types";
 
-export function HltbCard({ game }: { game: Game }) {
+export function HltbCard({ game, embedded = false }: { game: Game; embedded?: boolean }) {
   const fetchGameHltb = useGameStore((s) => s.fetchGameHltb);
   const setGameHltb = useGameStore((s) => s.setGameHltb);
 
@@ -59,11 +59,11 @@ export function HltbCard({ game }: { game: Game }) {
   const hltbUrl = `https://howlongtobeat.com/?q=${encodeURIComponent(game.title)}`;
 
   return (
-    <div className="p-4 rounded-2xl glass-panel space-y-3">
+    <div className={embedded ? "space-y-3" : "p-4 rounded-2xl glass-panel space-y-3"}>
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold text-white flex items-center gap-2">
-          <Hourglass className="w-3.5 h-3.5 text-[#FF8547]" />
-          HowLongToBeat
+        <h3 className="text-[14px] font-semibold text-white flex items-center gap-2 leading-none">
+          <Hourglass className="w-3.5 h-3.5 text-[#FF8547] shrink-0" />
+          <span>HowLongToBeat</span>
         </h3>
         <div className="flex items-center gap-1">
           <button

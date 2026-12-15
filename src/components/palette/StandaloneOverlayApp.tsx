@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Clock, ExternalLink, Gamepad2, Hourglass, Play, Search, Square, Zap } from "lucide-react";
+import { ExternalLink, Hourglass, Search } from "lucide-react";
 import { api, formatPlaytime, getProviderMeta, resolveMediaUrl } from "@/lib/api";
 import { playLaunchSound } from "@/lib/sounds";
 import { AppLogo } from "@/components/icons/BrandIcons";
+import { IconBolt, IconClock, IconGamepad, IconPlay, IconStop } from "@/components/icons/FlatIcons";
 import type { ActiveSessionInfo, Game } from "@/types";
 
 /**
@@ -173,21 +174,13 @@ export function StandaloneOverlayApp() {
           closing ? "opacity-0 scale-[0.975]" : "opacity-100 scale-100"
         }`}
       >
-        {/* Top Ember-to-Mint Accent Rim */}
-        <div
-          className="h-[2px] w-full shrink-0"
-          style={{
-            backgroundImage: "linear-gradient(90deg, #FF8547 0%, #FF5A36 55%, #2DD4BF 100%)",
-          }}
-        />
-
         {/* Spotlight Search Input */}
         <div
           data-tauri-drag-region
-          className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.1]"
+          className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.09]"
         >
           <AppLogo size={26} />
-          <Search className="w-4.5 h-4.5 text-[#FF8547] shrink-0" />
+          <Search className="w-4.5 h-4.5 text-[#8E96A4] shrink-0" />
           <input
             ref={inputRef}
             autoFocus
@@ -233,9 +226,9 @@ export function StandaloneOverlayApp() {
             placeholder="Quick Launch any game..."
             className="flex-1 bg-transparent text-[16px] text-white placeholder-[#94A0B4] outline-none font-medium"
           />
-          <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md pill-ember-active shrink-0">
-            <Zap className="w-3 h-3" />
-            Launch
+          <span className="inline-flex items-center gap-1.5 h-6 text-[11.5px] leading-none font-mono px-2 rounded-md bg-[#181C26] border border-white/[0.09] text-[#CBD5E1] shrink-0">
+            <IconBolt className="w-3 h-3 text-[#FF5A36]" />
+            <span>Launch</span>
           </span>
         </div>
 
@@ -292,46 +285,46 @@ export function StandaloneOverlayApp() {
                   onMouseEnter={() => setSelectedIdx(idx)}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => handlePrimaryAction(game.id)}
-                  className={`flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl cursor-pointer transition-all duration-150 ${
+                  className={`relative flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl cursor-pointer transition-colors duration-150 ${
                     isSelected
-                      ? "bg-white/[0.11] border border-[#FF5A36]/55 shadow-[0_6px_22px_-8px_rgba(255,90,54,0.4)]"
-                      : "border border-transparent hover:bg-white/[0.06]"
+                      ? "bg-[#181C26] border border-white/[0.12] before:content-[''] before:absolute before:left-0 before:top-2 before:bottom-2 before:w-[3px] before:rounded-r before:bg-[#FF5A36]"
+                      : "border border-transparent hover:bg-white/[0.05]"
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     {!query && (
                       <kbd
-                        className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] font-mono font-bold shrink-0 ${
+                        className={`w-6 h-6 rounded-md inline-flex items-center justify-center text-[11.5px] leading-none font-mono font-semibold shrink-0 ${
                           isSelected
-                            ? "pill-ember-active"
-                            : "bg-white/[0.08] text-[#CBD5E1] border border-white/[0.12]"
+                            ? "bg-[#222736] text-white border border-white/[0.15]"
+                            : "bg-white/[0.06] text-[#9AA4B6] border border-white/[0.09]"
                         }`}
                       >
                         {idx + 1}
                       </kbd>
                     )}
-                    <div className="w-9 h-11 rounded-lg overflow-hidden shrink-0 bg-black/50 border border-white/[0.12] flex items-center justify-center">
+                    <div className="w-9 h-11 rounded-lg overflow-hidden shrink-0 bg-[#12151C] border-2 border-white/[0.1] flex items-center justify-center">
                       {thumb ? (
                         <img src={thumb} alt="" className="w-full h-full object-cover" />
                       ) : (
-                        <Gamepad2 className="w-4 h-4 text-[#FF8547]" />
+                        <IconGamepad className="w-4 h-4 text-[#7D879A]" />
                       )}
                     </div>
                     <div className="min-w-0">
-                      <div className="text-[14px] font-semibold text-white truncate">
+                      <div className="text-[14.5px] font-semibold text-white truncate leading-snug">
                         {game.title}
                       </div>
-                      <div className="text-[12px] text-[#B0BACB] flex items-center gap-2">
+                      <div className="text-[12.5px] text-[#9AA4B6] flex items-center gap-2 leading-none mt-1">
                         <span style={{ color: prov.color }}>{prov.label}</span>
                         <span>·</span>
                         <span className="inline-flex items-center gap-1 tabular-nums">
-                          <Clock className="w-3 h-3 text-[#2DD4BF]" />
-                          {formatPlaytime(game.totalSeconds, true)}
+                          <IconClock className="w-3 h-3 text-[#2DD4BF] shrink-0" />
+                          <span>{formatPlaytime(game.totalSeconds, true)}</span>
                         </span>
                         {game.hltbMainHours != null && game.hltbMainHours > 0 && (
-                          <span className="inline-flex items-center gap-0.5 tabular-nums text-[#D2DAE8]">
-                            <Hourglass className="w-2.5 h-2.5 text-[#FF8547]" />
-                            ~{game.hltbMainHours}h
+                          <span className="inline-flex items-center gap-0.5 tabular-nums text-[#CBD5E1]">
+                            <Hourglass className="w-3 h-3 text-[#FF8547] shrink-0" />
+                            <span>~{game.hltbMainHours}h</span>
                           </span>
                         )}
                       </div>
@@ -347,11 +340,11 @@ export function StandaloneOverlayApp() {
                         e.stopPropagation();
                         handleOpenDetails(game.id);
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] text-xs font-medium text-[#E2E8F0] btn-tactile"
+                      className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-lg bg-[#1E2330] hover:bg-[#272D3D] border border-white/[0.1] text-[12.5px] leading-none font-medium text-[#E2E8F0] btn-tactile"
                       title="Open Details Page (Shift+Enter)"
                     >
-                      <ExternalLink className="w-3 h-3" />
-                      Details
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                      <span>Details</span>
                     </button>
                     <button
                       type="button"
@@ -360,19 +353,19 @@ export function StandaloneOverlayApp() {
                         e.stopPropagation();
                         handlePrimaryAction(game.id);
                       }}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs shrink-0 ${
+                      className={`inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-[12.5px] leading-none shrink-0 ${
                         isPlaying ? "bg-rose-500 hover:bg-rose-400 text-white font-semibold" : "btn-ember"
                       }`}
                     >
                       {isPlaying ? (
                         <>
-                          <Square className="w-3 h-3 fill-current" />
-                          Quit
+                          <IconStop className="w-3 h-3 shrink-0" />
+                          <span>Quit</span>
                         </>
                       ) : (
                         <>
-                          <Play className="w-3.5 h-3.5 fill-current" />
-                          Play
+                          <IconPlay className="w-3.5 h-3.5 shrink-0" />
+                          <span>Play</span>
                         </>
                       )}
                     </button>

@@ -5,15 +5,20 @@ import type {
   AppSettings,
   AutostartStatus,
   BulkGamePatch,
+  ConfigFileInfo,
   DetectedPaths,
   DiscordRpcStatus,
   Game,
+  GameAchievementsResult,
   GameCategory,
+  GameDetailMeta,
+  GameNewsResult,
   GameStatus,
   GameUpdateInput,
   LaunchProfile,
   LaunchProfileInput,
   LauncherStatus,
+  LocalMediaItem,
   ManualGameInput,
   ModManagerInfo,
   PlaySession,
@@ -175,6 +180,27 @@ export const api = {
   setHotkeyRecording: (recording: boolean) =>
     invoke<void>("set_hotkey_recording", { recording }),
   batchFetchMissingHltb: () => invoke<number>("batch_fetch_missing_hltb"),
+
+  // v1.2 Game Detail Tabs
+  scanGameMedia: (gameId: string, extraFolders?: string[]) =>
+    invoke<LocalMediaItem[]>("scan_game_media", {
+      gameId,
+      extraFolders: extraFolders ?? null,
+    }),
+  listGameConfigFiles: (gameId: string) =>
+    invoke<ConfigFileInfo[]>("list_game_config_files", { gameId }),
+  readGameConfigFile: (path: string) =>
+    invoke<string>("read_game_config_file", { path }),
+  saveGameConfigFile: (path: string, content: string, createBackup = true) =>
+    invoke<string>("save_game_config_file", { path, content, createBackup }),
+  fetchGameNews: (gameId: string) =>
+    invoke<GameNewsResult>("fetch_game_news", { gameId }),
+  fetchGameAchievements: (gameId: string) =>
+    invoke<GameAchievementsResult>("fetch_game_achievements", { gameId }),
+  getGameDetailMeta: (gameId: string) =>
+    invoke<GameDetailMeta>("get_game_detail_meta", { gameId }),
+  saveGameDetailMeta: (gameId: string, payload: GameDetailMeta) =>
+    invoke<GameDetailMeta>("save_game_detail_meta", { gameId, payload }),
 };
 
 export function resolveMediaUrl(filePath: string | null | undefined): string | null {

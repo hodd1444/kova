@@ -984,3 +984,86 @@ pub fn export_playtime_csv(state: State<'_, AppState>, dest_path: String) -> App
 pub fn backup_database_file(state: State<'_, AppState>, dest_path: String) -> AppResult<()> {
     state.db.vacuum_into(Path::new(&dest_path))
 }
+
+// --- v1.2 Game Detail Tabs: Local Media (incl. Medal), Configs, News, Achievements & Meta ---
+
+#[tauri::command]
+pub async fn scan_game_media(
+    state: State<'_, AppState>,
+    game_id: String,
+    extra_folders: Option<Vec<String>>,
+) -> AppResult<Vec<crate::detail_extras::LocalMediaItem>> {
+    let db = state.db.clone();
+    let folders = extra_folders.unwrap_or_default();
+    tokio::task::spawn_blocking(move || {
+        let game = db.get_game(&game_id)?;
+        Ok(crate::detail_extras::scan_local_media_for_game(&game, &folders))
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn list_game_config_files(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> AppResult<Vec<crate::detail_extras::ConfigFileInfo>> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let game = db.get_game(&game_id)?;
+        let cfg = db.get_save_config(&game_id).ok();
+        let extra_dirs = cfg.map(|c| c.config_paths).unwrap_or_default();
+        Ok(crate::detail_extras::list_config_files_for_game(&game, &extra_dirs))
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub fn read_game_config_file(path: String) -> AppResult<String> {
+    crate::detail_extras::read_config_file_safe(&path)
+}
+
+#[tauri::command]
+pub fn save_game_config_file(
+    path: String,
+    content: String,
+    create_backup: Option<bool>,
+) -> AppResult<String> {
+    crate::detail_extras::save_config_file_safe(&path, &content, create_backup.unwrap_or(true))
+}
+
+#[tauri::command]
+pub async fn fetch_game_news(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> AppResult<crate::detail_extras::GameNewsResult> {
+    let game = state.db.get_game(&game_id)?;
+    crate::detail_extras::fetch_news_for_game(&game).await
+}
+
+#[tauri::command]
+pub async fn fetch_game_achievements(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> AppResult<crate::detail_extras::GameAchievementsResult> {
+    let game = state.db.get_game(&game_id)?;
+    crate::detail_extras::fetch_achievements_for_game(&game).await
+}
+
+#[tauri::command]
+pub fn get_game_detail_meta(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> AppResult<serde_json::Value> {
+    state.db.get_game_detail_meta(&game_id)
+}
+
+#[tauri::command]
+pub fn save_game_detail_meta(
+    state: State<'_, AppState>,
+    game_id: String,
+    payload: serde_json::Value,
+) -> AppResult<serde_json::Value> {
+    state.db.save_game_detail_meta(&game_id, &payload)
+}

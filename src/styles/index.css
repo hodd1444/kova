@@ -73,9 +73,18 @@
     padding: 0;
     background-color: var(--bg-obsidian);
     color: var(--text-primary);
-    font-size: 16.5px;
+    font-size: 17px;
     font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
     user-select: none;
+  }
+
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
   }
 
   html.overlay-transparent,
@@ -94,6 +103,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.stable-scroll {
+  scrollbar-gutter: stable;
+}
+
 .app-bg {
   background-color: var(--bg-obsidian);
 }
@@ -102,11 +115,10 @@
   background-color: var(--bg-sidebar);
 }
 
-/* Crisp elevated panel without heavy per-card backdrop-filter GPU textures */
+/* Crisp flat matte panel */
 .glass-panel {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
 .glass-modal {
@@ -126,82 +138,64 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
-/* Full-Gradient Primary Highlighted Button + Stylized Hover Sheen */
+/* Flat Signal Ember Primary CTA (reserved strictly for primary actions like Play / Save) */
 .btn-ember {
   position: relative;
-  overflow: hidden;
-  background-image: var(--ember-gradient);
+  background-color: var(--accent-primary);
   color: #08090c;
   font-weight: 700;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    0 6px 18px -6px rgba(255, 90, 54, 0.55);
   transition:
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    filter 180ms ease,
-    opacity 160ms ease;
-}
-
-.btn-ember::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    110deg,
-    transparent 20%,
-    rgba(255, 255, 255, 0.28) 50%,
-    transparent 80%
-  );
-  transform: translate3d(-135%, 0, 0);
-  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
-  pointer-events: none;
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    opacity 150ms ease;
 }
 
 .btn-ember:hover {
-  background-image: var(--ember-gradient-hover);
-  filter: brightness(1.04);
-}
-
-.btn-ember:hover::after {
-  transform: translate3d(135%, 0, 0);
+  background-color: var(--accent-primary-hover);
 }
 
 .btn-ember:active {
-  transform: scale(0.965);
+  transform: scale(0.97);
 }
 
-/* Full-gradient active tab/filter pill */
+/* Flat neutral active tab / filter pill (theme-aware) */
 .pill-ember-active {
-  background-image: var(--ember-gradient);
-  color: #08090c;
-  font-weight: 700;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 4px 14px -5px rgba(255, 90, 54, 0.55);
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), filter 160ms ease;
+  background-color: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-weight: 600;
+  border-color: var(--border-strong);
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    color 150ms ease;
 }
 .pill-ember-active:hover {
-  filter: brightness(1.06);
+  filter: brightness(1.1);
 }
 
 .pill-mint-active {
-  background-image: var(--mint-gradient);
-  color: #061311;
-  font-weight: 700;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    0 4px 14px -5px rgba(45, 212, 191, 0.5);
+  background-color: rgba(45, 212, 191, 0.14);
+  color: #2dd4bf;
+  font-weight: 600;
+  border-color: rgba(45, 212, 191, 0.32);
 }
 
-/* Sidebar active nav full-gradient highlight */
+/* Sidebar active nav — V3 Flat Industrial: subtle theme-aware fill + 3px Signal Ember left bar */
 .nav-ember-active {
   position: relative;
-  background-image: linear-gradient(115deg, #ff8547 0%, #ff5a36 55%, #e53e1e 100%);
-  color: #08090c;
-  font-weight: 700;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    0 6px 18px -8px rgba(255, 90, 54, 0.65);
+  background-color: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.nav-ember-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background-color: var(--accent-primary);
 }
 
 .btn-tactile {

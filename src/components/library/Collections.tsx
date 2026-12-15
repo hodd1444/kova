@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { collections, type Rule } from "@/lib/collections";
 import { useGameStore } from "@/store/useGameStore";
 
@@ -44,18 +45,21 @@ export function Collections() {
       setArtwork(canvas.toDataURL("image/jpeg", .85));
     } catch { useGameStore.getState().showToast("Could not read this image", "error"); }
   };
-  return <div className="flex items-center flex-wrap gap-2 text-xs text-[#b8c2d4]">
-    <select aria-label="Smart collection" className="rounded-lg bg-[#151922] px-3 py-1.5 border border-white/10"
-      value={rule} onChange={e => useGameStore.setState({ rule: e.target.value as Rule | "", focusedIndex: 0 })}>
-      <option value="">All collections</option>
-      {Object.entries(collections).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
-    </select>
-    {saved.map(item => <span key={item.name} className="rounded-full bg-white/5 px-3 py-1">
-      {item.artwork && <img className="inline-block w-5 h-5 rounded-full mr-2" alt="" src={item.artwork}/>}
-      <button className="hover:text-white" onClick={() => useGameStore.setState({ ...item.filters, focusedIndex: 0 })}>{item.name}</button>
-      {editing && <button className="ml-2 text-orange-300" aria-label={`Remove ${item.name}`} onClick={() => persist(saved.filter(s => s !== item))}>×</button>}
+  return <div className="flex items-center flex-wrap gap-2 text-[12.5px] text-[#9AA4B6]">
+    <div className="relative inline-flex items-center">
+      <select aria-label="Smart collection" className="appearance-none h-8 rounded-lg bg-[#12151C] pl-3 pr-8 border border-white/[0.09] text-[#CBD5E1] leading-none outline-none hover:border-white/[0.2] transition-colors cursor-pointer"
+        value={rule} onChange={e => useGameStore.setState({ rule: e.target.value as Rule | "", focusedIndex: 0 })}>
+        <option value="">All collections</option>
+        {Object.entries(collections).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <ChevronDown className="pointer-events-none absolute right-2.5 w-3.5 h-3.5 text-[#8E96A4]" />
+    </div>
+    {saved.map(item => <span key={item.name} className="inline-flex items-center h-8 rounded-lg bg-[#12151C] border border-white/[0.09] px-2.5 text-[#CBD5E1] leading-none">
+      {item.artwork && <img className="inline-block w-4 h-4 rounded-full mr-1.5" alt="" src={item.artwork}/>}
+      <button className="hover:text-white leading-none" onClick={() => useGameStore.setState({ ...item.filters, focusedIndex: 0 })}>{item.name}</button>
+      {editing && <button className="ml-2 text-[#FF7152] leading-none" aria-label={`Remove ${item.name}`} onClick={() => persist(saved.filter(s => s !== item))}>×</button>}
     </span>)}
-    <button className="text-[#ff896f]" onClick={() => setEditing(!editing)}>{editing ? "Cancel" : "+ Save filters"}</button>
+    <button className="inline-flex items-center h-8 px-1.5 text-[#9AA4B6] hover:text-white transition-colors leading-none" onClick={() => setEditing(!editing)}>{editing ? "Cancel" : "+ Save filters"}</button>
     {editing && <form onSubmit={e => {
       e.preventDefault();
       if (name.trim()) persist([...saved.filter(s => s.name !== name.trim()), { name: name.trim(), artwork: artwork || saved.find(s => s.name === name.trim())?.artwork, filters: currentFilters() }]);

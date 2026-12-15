@@ -269,7 +269,7 @@ export default function App() {
       {isDraggingFile && (
         <div className="pointer-events-none fixed inset-3 z-50 rounded-2xl border-2 border-dashed border-[#FF5A36] bg-[#08090C]/82 backdrop-blur-sm flex items-center justify-center kova-backdrop-enter">
           <div className="px-8 py-6 rounded-2xl glass-modal text-center space-y-2.5 shadow-2xl">
-            <div className="w-12 h-12 mx-auto rounded-xl pill-ember-active flex items-center justify-center">
+            <div className="w-12 h-12 mx-auto rounded-xl bg-[#181C26] border border-white/[0.1] text-[#FF5A36] flex items-center justify-center">
               <FilePlus2 className="w-6 h-6" />
             </div>
             <div className="text-[16px] font-bold text-white">Drop executable to add to Kova</div>

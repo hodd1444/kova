@@ -167,7 +167,7 @@ export function ToolboxView() {
     <div className="h-full overflow-y-auto px-6 py-5 space-y-6 pb-10">
       <div>
         <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2.5">
-          <Wrench className="w-5 h-5 text-[#FF5A36]" />
+          <Wrench className="w-5 h-5 text-[#F4F5F7]" />
           Gamer&apos;s Toolbox
         </h1>
         <p className="text-xs text-[#8B95A7] mt-0.5">
@@ -193,10 +193,9 @@ export function ToolboxView() {
           {fetchingHltb && hltbProgress && (
             <div className="w-72 max-w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden mt-1.5">
               <div
-                className="h-full rounded-full transition-all duration-300"
+                className="h-full rounded-full transition-all duration-300 bg-[#FF5A36]"
                 style={{
                   width: `${Math.max(6, Math.round((hltbProgress.current / hltbProgress.total) * 100))}%`,
-                  backgroundImage: "linear-gradient(90deg, #FF8547 0%, #FF5A36 55%, #2DD4BF 100%)",
                 }}
               />
             </div>

@@ -4,24 +4,24 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   Check,
-  CheckSquare,
-  Clock,
-  Gamepad2,
-  Heart,
+  ChevronDown,
   Hourglass,
-  Play,
   Plus,
   RefreshCw,
-  Search,
-  SlidersHorizontal,
-  Square,
   X,
 } from "lucide-react";
+import {
+  IconCheckSquare,
+  IconClock,
+  IconGamepad,
+  IconHeart,
+  IconPlay,
+  IconStop,
+} from "@/components/icons/FlatIcons";
 import {
   formatBytes,
   formatPlaytime,
   formatRelativeTime,
-  getGameAccent,
   getProviderMeta,
   getStatusMeta,
   resolveMediaUrl,
@@ -70,7 +70,6 @@ export function LibraryView() {
     setFocusedIndex,
     setSortBy,
     setGridDensity,
-    setSearchQuery,
     setOnlyInstalled,
     setOnlyFavorites,
     setOnlyNeverPlayed,
@@ -112,7 +111,6 @@ export function LibraryView() {
       setFocusedIndex: s.setFocusedIndex,
       setSortBy: s.setSortBy,
       setGridDensity: s.setGridDensity,
-      setSearchQuery: s.setSearchQuery,
       setOnlyInstalled: s.setOnlyInstalled,
       setOnlyFavorites: s.setOnlyFavorites,
       setOnlyNeverPlayed: s.setOnlyNeverPlayed,
@@ -130,8 +128,6 @@ export function LibraryView() {
       selectManyGames: s.selectManyGames,
     }))
   );
-
-  const [hoveredSpotlightAccent, setHoveredSpotlightAccent] = useState<string | null>(null);
 
   const [couch, setCouch] = useState(false);
   const rule = useGameStore(s => s.rule);
@@ -168,12 +164,6 @@ export function LibraryView() {
     if (activeSection !== "library" || hasFilters) return [];
     return selectRecentlyPlayedGames(games, 9);
   }, [activeSection, games, hasFilters]);
-
-  const ambientAccent = useMemo(() => {
-    if (hoveredSpotlightAccent) return hoveredSpotlightAccent;
-    if (jumpBackIn.length > 0) return getGameAccent(jumpBackIn[0]);
-    return null;
-  }, [hoveredSpotlightAccent, jumpBackIn]);
 
   const libraryStats = useMemo(() => {
     let totalGames = 0;
@@ -255,8 +245,8 @@ export function LibraryView() {
     return (
       <div className="h-full flex items-center justify-center p-8">
         <div className="max-w-md w-full text-center p-8 rounded-2xl glass-panel space-y-4 kova-modal-enter">
-          <div className="w-14 h-14 mx-auto rounded-2xl pill-ember-active flex items-center justify-center">
-            <Gamepad2 className="w-7 h-7" />
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-[#181C26] border border-white/[0.08] text-[#FF5A36] flex items-center justify-center">
+            <IconGamepad className="w-7 h-7" />
           </div>
           <div className="space-y-1.5">
             <h2 className="text-xl font-bold text-white tracking-tight">Welcome to Kova</h2>
@@ -289,18 +279,8 @@ export function LibraryView() {
 
   return (
     <div className="h-full overflow-y-auto relative">
-      {/* Subtle Ambient Spotlight Backdrop Glow (zero runtime blur, pure soft radial wash) */}
-      {ambientAccent && jumpBackIn.length > 0 && (
-        <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-[340px] transition-opacity duration-500"
-          style={{
-            background: `radial-gradient(ellipse 68% 60% at 32% 0%, ${ambientAccent}28 0%, transparent 72%)`,
-          }}
-        />
-      )}
-
-      <div className="relative z-10 px-4 sm:px-5 py-4 space-y-6">
-        {/* Adaptive Spotlight + Quick-Launch Dock */}
+      <div className="relative z-10 px-4 sm:px-5 py-4 space-y-5">
+        {/* Clean Flat Spotlight + 2x2 Recent Dock */}
         {jumpBackIn.length > 0 && (
           <JumpBackInCarousel
             games={jumpBackIn}
@@ -311,15 +291,14 @@ export function LibraryView() {
             totalPlaytimeSeconds={libraryStats.totalSec}
             onOpenDetail={openGameDetail}
             onLaunch={handleCardPlay}
-            onHoverAccent={setHoveredSpotlightAccent}
           />
         )}
 
-        {/* Library Header + Inline Filter + Density S/M/L + Sort */}
-        <section className="space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h2 className="text-[16px] font-bold text-[#F4F5F7] tracking-tight">
+        {/* Single Unified Library Header: Title + Select + S/M/L + Sort + Collections + Couch Mode */}
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-[16px] font-bold text-[#F4F5F7] tracking-tight leading-none">
                 {activeSection === "recent"
                   ? "Last Played"
                   : activeSection === "software"
@@ -338,67 +317,40 @@ export function LibraryView() {
                                 ? "Recently Added"
                                 : "All Games"}
               </h2>
-              <span className="text-[12px] px-2.5 py-0.5 rounded-full bg-white/[0.06] text-[#9AA4B6] tabular-nums font-medium">
+              <span className="inline-flex items-center h-6 text-[12px] leading-none px-2 rounded-md bg-white/[0.06] text-[#9AA4B6] tabular-nums font-medium">
                 {filtered.length}
               </span>
-
-              {activeSection === "recent" && filtered.length > 0 && (
-                <span className="text-[12px] text-[#9AA4B6] hidden sm:inline">
-                  Press <kbd className="font-mono text-[#FF8547]">Alt+1–9</kbd> to launch directly
-                </span>
-              )}
 
               {hasFilters && (
                 <button
                   onClick={() => clearAllFilters()}
-                  className="inline-flex items-center gap-1 text-[12px] px-2.5 py-0.5 rounded-full pill-ember-active btn-tactile"
+                  className="inline-flex items-center gap-1 h-6 text-[12px] leading-none px-2.5 rounded-md bg-[#1C202B] border border-white/[0.1] text-[#E2E8F0] hover:bg-[#252B3B] btn-tactile"
                 >
-                  <X className="w-3.5 h-3.5" />
-                  Clear filters
+                  <X className="w-3 h-3 shrink-0" />
+                  <span>Clear filters</span>
                 </button>
               )}
             </div>
 
-            {/* Right Controls: Inline Search + Select + S/M/L Density + Sort */}
+            {/* Right Controls: Select + S/M/L + Sort + Collections + Couch mode */}
             <div className="flex items-center gap-2 flex-wrap">
-              {/* Inline Live Library Filter */}
-              <div className="relative flex items-center">
-                <Search className="w-3.5 h-3.5 text-[#7A8294] absolute left-2.5 pointer-events-none" />
-                <input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter library..."
-                  className="w-36 sm:w-44 focus:w-56 transition-[width] duration-200 pl-8 pr-7 py-1.5 rounded-lg bg-[#12151C] border border-white/[0.08] focus:border-[#FF5A36]/60 text-[12.5px] text-white placeholder-[#6B7385] outline-none"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery("")}
-                    className="absolute right-2 text-[#7A8294] hover:text-white"
-                    title="Clear search"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
               <button
                 onClick={() => setSelectionMode(!selectionMode)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border btn-tactile text-[12.5px] ${
+                className={`inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg border btn-tactile text-[12.5px] leading-none ${
                   selectionMode
-                    ? "pill-ember-active border-transparent"
-                    : "bg-[#12151C] border-white/[0.08] text-[#9AA4B6] hover:text-white"
+                    ? "pill-ember-active"
+                    : "bg-[#12151C] border-white/[0.09] text-[#9AA4B6] hover:text-white"
                 }`}
                 title="Multi-select games for batch editing (or Ctrl+Click any card)"
               >
-                <CheckSquare className="w-3.5 h-3.5" />
-                {selectionMode ? "Done" : "Select"}
+                <IconCheckSquare className="w-3.5 h-3.5 shrink-0" />
+                <span>{selectionMode ? "Done" : "Select"}</span>
               </button>
 
               {selectionMode && filtered.length > 0 && (
                 <button
                   onClick={() => selectManyGames(filtered.map((g) => g.id))}
-                  className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[12.5px] text-[#CBD5E1] btn-tactile"
+                  className="inline-flex items-center h-8 px-3 rounded-lg bg-[#181C26] hover:bg-[#222736] border border-white/[0.09] text-[12.5px] leading-none text-[#CBD5E1] btn-tactile"
                 >
                   Select All
                 </button>
@@ -407,7 +359,7 @@ export function LibraryView() {
               {/* Poster Grid Density S / M / L */}
               {viewMode === "grid" && (
                 <div
-                  className="hidden sm:flex items-center p-0.5 rounded-lg bg-[#12151C] border border-white/[0.08] text-[11px] font-bold gap-0.5"
+                  className="hidden sm:flex items-center h-8 p-0.5 rounded-lg bg-[#12151C] border border-white/[0.09] text-[11.5px] font-semibold gap-0.5"
                   title="Poster grid density"
                 >
                   {(
@@ -421,7 +373,7 @@ export function LibraryView() {
                       key={opt.id}
                       type="button"
                       onClick={() => setGridDensity(opt.id)}
-                      className={`w-6 h-6 rounded-md btn-tactile ${
+                      className={`inline-flex items-center justify-center w-6.5 h-6.5 rounded-md leading-none btn-tactile ${
                         gridDensity === opt.id
                           ? "pill-ember-active"
                           : "text-[#8E96A4] hover:text-white"
@@ -434,12 +386,11 @@ export function LibraryView() {
               )}
 
               {activeSection !== "recent" && (
-                <>
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#687082] ml-0.5 hidden sm:inline" />
+                <div className="relative inline-flex items-center">
                   <select
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value as SortOption)}
-                    className="bg-[#12151C] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[12.5px] text-[#E2E8F0] outline-none hover:border-[#FF5A36]/45 transition-colors"
+                    className="appearance-none h-8 bg-[#12151C] border border-white/[0.09] rounded-lg pl-3 pr-8 text-[12.5px] leading-none text-[#CBD5E1] outline-none hover:border-white/[0.2] transition-colors cursor-pointer"
                   >
                     <option value="recent">Sort: Recently Played</option>
                     <option value="playtime">Sort: Most Played</option>
@@ -450,18 +401,26 @@ export function LibraryView() {
                     <option value="size">Sort: Install Size</option>
                     <option value="added">Sort: Date Added</option>
                   </select>
-                </>
+                  <ChevronDown className="pointer-events-none absolute right-2.5 w-3.5 h-3.5 text-[#8E96A4]" />
+                </div>
+              )}
+
+              {activeSection === "library" && <Collections />}
+
+              {activeSection === "library" && (
+                <button
+                  disabled={!filtered.some((g) => g.isInstalled)}
+                  onClick={() => setCouch(true)}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 h-8 px-2.5 rounded-lg text-[12.5px] leading-none text-[#9AA4B6] hover:text-white hover:bg-white/[0.05] disabled:opacity-40 btn-tactile"
+                  title="Launch Couch Mode"
+                >
+                  <IconGamepad className="w-3.5 h-3.5 shrink-0" />
+                  <span>Couch mode</span>
+                </button>
               )}
             </div>
           </div>
 
-          {activeSection === "library" && <div className="flex items-center justify-between gap-3">
-            <Collections />
-            <button disabled={!filtered.some(g => g.isInstalled)} onClick={() => setCouch(true)}
-              className="flex shrink-0 items-center gap-2 text-xs text-[#b8c2d4] hover:text-white">
-              <Gamepad2 className="w-4 h-4"/> Couch mode
-            </button>
-          </div>}
           {couch && <CouchMode games={filtered.filter(g => g.isInstalled)} close={() => setCouch(false)}/>}
           {/* Responsive Quick-Filter Chips for viewports below xl (< 1280px, e.g. 1024x680) */}
           {(activeSection === "library" || activeSection === "recent") && (
@@ -526,7 +485,7 @@ export function LibraryView() {
                     : "bg-[#12151C] border-white/[0.08] text-[#8E96A4] hover:text-white"
                 }`}
               >
-                <Heart className={`w-3 h-3 ${onlyFavorites ? "fill-current" : "text-[#FF5A36]"}`} />
+                <IconHeart className={`w-3 h-3 ${onlyFavorites ? "text-[#FF5A36]" : "text-[#7A8294]"}`} />
                 Favorites
               </button>
               <button
@@ -678,8 +637,8 @@ export function LibraryView() {
                         }`}
                         title={game.isFavorite ? "Remove from Favorites (F)" : "Add to Favorites (F)"}
                       >
-                        <Heart
-                          className={`w-3.5 h-3.5 ${game.isFavorite ? "fill-current" : ""}`}
+                        <IconHeart
+                          className={`w-3.5 h-3.5 ${game.isFavorite ? "text-[#FF5A36]" : "text-[#5C6474]"}`}
                         />
                       </button>
                       <span
@@ -716,12 +675,12 @@ export function LibraryView() {
                       >
                         {isPlayingNow ? (
                           <>
-                            <Square className="w-3 h-3 fill-current" />
+                            <IconStop className="w-3 h-3" />
                             Quit
                           </>
                         ) : (
                           <>
-                            <Play className="w-3 h-3 fill-current" />
+                            <IconPlay className="w-3 h-3" />
                             Play
                           </>
                         )}
@@ -768,21 +727,20 @@ const GamePosterCard = memo(function GamePosterCard({
   onToggleFav,
 }: PosterCardProps) {
   const coverUrl = resolveMediaUrl(game.coverPath) ?? resolveMediaUrl(game.heroPath);
-  const primaryProvider = getProviderMeta(game.sources[0]?.provider);
 
   return (
     <div
       ref={cardRef}
       onClick={(e) => onSelect(game.id, idx, e)}
       onContextMenu={(e) => openGameContextMenu(e, game.id)}
-      className={`kova-card-lift group relative aspect-[2/3] rounded-xl overflow-hidden cursor-pointer bg-[#12151C] poster-card-opt border transition-colors ${
+      className={`kova-card-lift group relative aspect-[2/3] rounded-xl overflow-hidden cursor-pointer bg-[#12151C] poster-card-opt border-2 transition-colors ${
         isPlayingNow
-          ? "border-[#2DD4BF]/70 ring-1 ring-[#2DD4BF]/35"
+          ? "border-[#2DD4BF]/70"
           : isFocused
-            ? "border-[#FF5A36] ring-2 ring-[#FF5A36]/45"
+            ? "border-[#FF5A36]"
             : isSelected
-              ? "border-[#FF5A36]/80 ring-1 ring-[#FF5A36]/35"
-              : "border-white/[0.08] hover:border-[#FF5A36]/60"
+              ? "border-[#FF5A36]/80"
+              : "border-white/[0.09] hover:border-white/[0.24]"
       }`}
     >
       {coverUrl ? (
@@ -791,54 +749,44 @@ const GamePosterCard = memo(function GamePosterCard({
           alt={game.title}
           loading="lazy"
           decoding="async"
-          className="w-full h-full object-cover group-hover:scale-[1.045] transition-transform duration-500 ease-out"
+          className="w-full h-full object-cover group-hover:scale-[1.035] transition-transform duration-500 ease-out"
         />
       ) : (
-        <div
-          className="w-full h-full flex flex-col items-center justify-center p-3 text-center"
-          style={{
-            background:
-              "linear-gradient(155deg, rgba(255,90,54,0.22) 0%, #12151C 65%, #08090C 100%)",
-          }}
-        >
-          <Gamepad2 className="w-8 h-8 mb-2.5 text-[#FF5A36]/85" />
+        <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center bg-[#12151C]">
+          <IconGamepad className="w-8 h-8 mb-2.5 text-[#5C6474]" />
           <span className="text-[13px] font-semibold text-white leading-snug line-clamp-3">
             {game.title}
           </span>
         </div>
       )}
 
-      {/* Rich bottom vignette */}
-      <div className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#08090C] via-[#08090C]/72 to-transparent pointer-events-none" />
+      {/* Clean bottom vignette */}
+      <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#08090C]/95 via-[#08090C]/65 to-transparent pointer-events-none" />
 
-      {/* Top corner badges */}
+      {/* Top-left: Selection checkbox, Playing badge, Alt quick-slot (when armed), or borderless flat Heart */}
       <div className="absolute top-2 left-2 right-2 flex items-center justify-between pointer-events-none">
         {selectionMode || isSelected ? (
           <span
-            className={`w-5.5 h-5.5 rounded-md flex items-center justify-center border shadow ${
+            className={`w-5 h-5 rounded-md flex items-center justify-center border ${
               isSelected
-                ? "pill-ember-active border-[#FF9C6E]"
+                ? "bg-[#FF5A36] border-[#FF5A36] text-[#08090C]"
                 : "bg-black/75 border-white/35 text-transparent"
             }`}
           >
             <Check className="w-3.5 h-3.5 stroke-[2.5]" />
           </span>
         ) : isPlayingNow ? (
-          <span className="px-2 py-0.5 rounded-md pill-mint-active text-[10.5px] font-bold uppercase tracking-wide shadow">
+          <span className="px-2 py-0.5 rounded-md bg-[#08090C]/85 border border-[#2DD4BF]/40 text-[#2DD4BF] text-[10px] font-bold uppercase tracking-wide">
             Playing
           </span>
-        ) : quickSlot !== null ? (
+        ) : quickSlot !== null && altArmed ? (
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onPlay(game.id);
             }}
-            className={`kova-keycap pointer-events-auto px-2 py-0.5 rounded-md border text-[10.5px] font-mono font-bold ${
-              altArmed
-                ? "kova-keycap-armed"
-                : "bg-black/80 border-white/[0.15] text-[#F4F5F7]"
-            }`}
+            className="kova-keycap kova-keycap-armed pointer-events-auto px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold"
             title={`Direct Launch (Alt+${quickSlot})`}
           >
             Alt+{quickSlot}
@@ -850,77 +798,50 @@ const GamePosterCard = memo(function GamePosterCard({
               e.stopPropagation();
               onToggleFav(game.id, !game.isFavorite);
             }}
-            className={`pointer-events-auto w-7.5 h-7.5 rounded-lg flex items-center justify-center transition-all duration-150 btn-tactile ${
+            className={`pointer-events-auto p-1 rounded-md transition-opacity duration-150 btn-tactile ${
               game.isFavorite
-                ? "pill-ember-active shadow-[0_4px_14px_-2px_rgba(255,90,54,0.75)] ring-1 ring-[#FF9C6E]/60"
-                : "bg-black/68 border border-white/[0.18] text-white/80 opacity-80 group-hover:opacity-100 hover:bg-[#FF5A36]/22 hover:border-[#FF5A36]/75 hover:text-[#FF7152] shadow-md"
+                ? "text-[#FF5A36] opacity-100 drop-shadow"
+                : "text-white/75 opacity-0 group-hover:opacity-90 hover:text-[#FF5A36] drop-shadow"
             }`}
             title={game.isFavorite ? "Remove from Favorites (F)" : "Add to Favorites (F)"}
           >
-            <Heart
-              className={`w-4 h-4 transition-transform ${
-                game.isFavorite ? "fill-current scale-105" : ""
-              }`}
-            />
+            <IconHeart className="w-4 h-4" />
           </button>
         )}
-
-        <span
-          className="px-1.5 py-0.5 rounded-md bg-black/80 border border-white/[0.12] text-[10px] font-bold tracking-wider"
-          style={{ color: primaryProvider.color }}
-        >
-          {primaryProvider.short}
-        </span>
       </div>
 
-      {/* Bottom Metadata + Flush Inline Hover-Only Full-Gradient Play Button */}
+      {/* Bottom Metadata + Hover-Only Flat Play Button */}
       <div className="absolute inset-x-0 bottom-0 p-2.5 flex items-end justify-between gap-2">
         <div className="min-w-0 flex-1 pointer-events-none">
-          <div className="text-[13.5px] font-bold text-white truncate drop-shadow">
+          <div className="text-[13.5px] font-semibold text-white truncate leading-snug">
             {game.title}
           </div>
-          <div className="flex items-center gap-1 mt-0.5 flex-wrap">
-            {game.totalSeconds > 0 && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/78 border border-white/[0.08] text-[11px] tabular-nums text-[#E2E8F0]">
-                <Clock className="w-3 h-3 text-[#2DD4BF]" />
-                {formatPlaytime(game.totalSeconds, true)}
-              </span>
-            )}
-            {game.hltbMainHours != null && game.hltbMainHours > 0 && (
-              <span
-                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/78 border border-white/[0.08] text-[10.5px] tabular-nums text-[#E2E8F0]"
-                title={`HowLongToBeat Main Story: ~${game.hltbMainHours}h`}
-              >
-                <Hourglass className="w-2.5 h-2.5 text-[#FF8547]" />
-                {game.hltbMainHours}h
-              </span>
-            )}
-            {game.sources.length > 1 && (
-              <span className="px-1.5 py-0.5 rounded bg-black/78 text-[10.5px] text-[#9AA4B6]">
-                +{game.sources.length - 1}
-              </span>
-            )}
-          </div>
+          {game.totalSeconds > 0 && (
+            <div className="flex items-center gap-1 mt-1 text-[11.5px] leading-none tabular-nums text-[#A8B2C4]">
+              <IconClock className="w-3 h-3 text-[#8E96A4] shrink-0" />
+              <span>{formatPlaytime(game.totalSeconds, true)}</span>
+            </div>
+          )}
         </div>
 
-        {/* Flush bottom-right full-gradient Play / Quit button (hover-only unless running) */}
+        {/* Flush bottom-right flat Play / Quit button (hover-only unless running) */}
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             onPlay(game.id);
           }}
-          className={`w-9.5 h-9.5 rounded-xl flex items-center justify-center shrink-0 transition-all duration-200 ${
+          className={`w-8.5 h-8.5 rounded-lg flex items-center justify-center shrink-0 transition-all duration-150 ${
             isPlayingNow
-              ? "opacity-100 bg-rose-500 text-white btn-tactile shadow-lg"
-              : "opacity-0 translate-y-1 scale-95 group-hover:opacity-100 group-hover:translate-y-0 group-hover:scale-100 hover:!scale-105 pointer-events-none group-hover:pointer-events-auto btn-ember"
+              ? "opacity-100 bg-rose-500 text-white btn-tactile"
+              : "opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto btn-ember"
           }`}
           title={isPlayingNow ? "Quit Game (Shift+Enter)" : "Play (Shift+Enter)"}
         >
           {isPlayingNow ? (
-            <Square className="w-3.5 h-3.5 fill-current" />
+            <IconStop className="w-3.5 h-3.5" />
           ) : (
-            <Play className="w-4 h-4 fill-current ml-0.5" />
+            <IconPlay className="w-3.5 h-3.5 ml-0.5" />
           )}
         </button>
       </div>

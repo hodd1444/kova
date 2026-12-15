@@ -5,9 +5,6 @@ import {
   ArrowUpCircle,
   ChevronLeft,
   ChevronRight,
-  Heart,
-  LayoutGrid,
-  List,
   Minus,
   PanelLeftClose,
   PanelLeftOpen,
@@ -18,6 +15,7 @@ import {
 } from "lucide-react";
 import { formatLiveClock } from "@/lib/api";
 import { AppLogo, BrandWordmark } from "@/components/icons/BrandIcons";
+import { IconGrid, IconHeart, IconList } from "@/components/icons/FlatIcons";
 import { useGameStore } from "@/store/useGameStore";
 
 export function Titlebar() {
@@ -142,17 +140,17 @@ export function Titlebar() {
         {activeSession && (
           <button
             onClick={() => openGameDetail(activeSession.gameId)}
-            className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#2DD4BF]/12 border border-[#2DD4BF]/35 text-[#5EEAD4] text-[11.5px] hover:bg-[#2DD4BF]/20 btn-tactile ml-1"
+            className="inline-flex items-center gap-2 h-7 px-2.5 rounded-full bg-[#2DD4BF]/12 border border-[#2DD4BF]/35 text-[#5EEAD4] hover:bg-[#2DD4BF]/20 btn-tactile ml-1 leading-none"
             title={`Tracking ${activeSession.gameTitle}`}
           >
-            <span className="relative flex w-2 h-2 shrink-0">
+            <span className="relative inline-flex items-center justify-center w-2 h-2 shrink-0">
               <span className="kova-pulse-ring absolute inline-flex h-full w-full rounded-full bg-[#2DD4BF]" />
               <span className="relative inline-flex rounded-full h-2 w-2 bg-[#2DD4BF]" />
             </span>
-            <span className="max-w-[120px] truncate font-medium text-[#F4F5F7]">
+            <span className="max-w-[125px] truncate text-[12px] leading-none font-medium text-[#F4F5F7]">
               {activeSession.gameTitle}
             </span>
-            <span className="tabular-nums text-[#2DD4BF] font-mono text-[10.5px]">
+            <span className="tabular-nums text-[#2DD4BF] font-mono text-[12px] leading-none shrink-0">
               {formatLiveClock(activeSession.elapsedSeconds)}
             </span>
           </button>
@@ -179,26 +177,26 @@ export function Titlebar() {
       {/* Center: Command Palette Trigger */}
       <button
         onClick={() => setCommandPaletteOpen(true)}
-        className="group flex items-center justify-between w-[350px] max-w-[36vw] h-8 px-3 rounded-lg bg-[#12151C] border border-white/[0.08] hover:border-[#FF5A36]/50 hover:bg-[#161A23] transition-colors text-left"
+        className="group flex items-center justify-between w-[350px] max-w-[36vw] h-8 px-3 rounded-lg bg-[#12151C] border border-white/[0.09] hover:border-white/[0.2] hover:bg-[#161A23] transition-colors text-left"
       >
-        <span className="flex items-center gap-2 text-[12.5px] text-[#9AA4B6] group-hover:text-[#E2E8F0] transition-colors truncate">
-          <Search className="w-3.5 h-3.5 shrink-0 text-[#7A8294] group-hover:text-[#FF7152] transition-colors" />
+        <span className="inline-flex items-center gap-2 text-[13px] leading-none text-[#9AA4B6] group-hover:text-[#E2E8F0] transition-colors truncate">
+          <Search className="w-3.5 h-3.5 shrink-0 text-[#7A8294] group-hover:text-[#F4F5F7] transition-colors" />
           <span className="truncate">Search games or jump anywhere...</span>
         </span>
-        <kbd className="text-[10.5px] font-mono font-medium px-1.5 py-0.5 rounded bg-white/[0.06] text-[#9AA4B6] border border-white/[0.08] shrink-0">
+        <kbd className="inline-flex items-center h-5 px-1.5 text-[11px] leading-none font-mono font-medium rounded bg-white/[0.06] text-[#9AA4B6] border border-white/[0.09] shrink-0">
           Ctrl+K
         </kbd>
       </button>
 
-      {/* Right: Full-Gradient Quick Filter Pills + View Toggle + Window Controls */}
+      {/* Right: Flat Quick Filter Pills + View Toggle + Window Controls */}
       <div className="flex items-center gap-1.5">
         {!selectedGameId && (activeSection === "library" || activeSection === "recent") && (
           <>
-            <div className="hidden xl:flex items-center p-0.5 rounded-lg bg-[#12151C] border border-white/[0.07] text-[12px] gap-0.5">
+            <div className="hidden xl:flex items-center p-0.5 rounded-lg bg-[#12151C] border border-white/[0.08] text-[12.5px] gap-0.5">
               <button
                 onClick={() => clearAllFilters()}
-                className={`px-2.5 py-1 rounded-md btn-tactile ${
-                  isAllActive ? "pill-ember-active" : "text-[#8E96A4] hover:text-white"
+                className={`inline-flex items-center justify-center h-7 px-2.5 rounded-md leading-none btn-tactile ${
+                  isAllActive ? "pill-ember-active" : "text-[#9AA4B6] hover:text-white"
                 }`}
               >
                 All
@@ -211,8 +209,8 @@ export function Titlebar() {
                   setStatusFilter(null);
                   setOnlyInstalled(!onlyInstalled);
                 }}
-                className={`px-2.5 py-1 rounded-md btn-tactile ${
-                  onlyInstalled ? "pill-ember-active" : "text-[#8E96A4] hover:text-white"
+                className={`inline-flex items-center justify-center h-7 px-2.5 rounded-md leading-none btn-tactile ${
+                  onlyInstalled ? "pill-ember-active" : "text-[#9AA4B6] hover:text-white"
                 }`}
               >
                 Installed
@@ -225,10 +223,10 @@ export function Titlebar() {
                   setOnlyRecentlyAdded(false);
                   setStatusFilter(statusFilter === "playing" ? null : "playing");
                 }}
-                className={`px-2.5 py-1 rounded-md btn-tactile ${
+                className={`inline-flex items-center justify-center h-7 px-2.5 rounded-md leading-none btn-tactile ${
                   statusFilter === "playing"
                     ? "pill-mint-active"
-                    : "text-[#8E96A4] hover:text-white"
+                    : "text-[#9AA4B6] hover:text-white"
                 }`}
               >
                 Playing
@@ -241,16 +239,16 @@ export function Titlebar() {
                   setOnlyRecentlyAdded(false);
                   setOnlyFavorites(!onlyFavorites);
                 }}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md btn-tactile ${
-                  onlyFavorites ? "pill-ember-active" : "text-[#8E96A4] hover:text-white"
+                className={`inline-flex items-center justify-center gap-1.5 h-7 px-2.5 rounded-md leading-none btn-tactile ${
+                  onlyFavorites ? "pill-ember-active" : "text-[#9AA4B6] hover:text-white"
                 }`}
               >
-                <Heart
-                  className={`w-3 h-3 ${
-                    onlyFavorites ? "fill-current" : "text-[#FF5A36]"
+                <IconHeart
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    onlyFavorites ? "text-[#FF5A36]" : "text-[#7A8294]"
                   }`}
                 />
-                Favorites
+                <span>Favorites</span>
               </button>
               <button
                 onClick={() => {
@@ -260,8 +258,8 @@ export function Titlebar() {
                   setOnlyRecentlyAdded(false);
                   setOnlyNeverPlayed(!onlyNeverPlayed);
                 }}
-                className={`px-2.5 py-1 rounded-md btn-tactile ${
-                  onlyNeverPlayed ? "pill-ember-active" : "text-[#8E96A4] hover:text-white"
+                className={`inline-flex items-center justify-center h-7 px-2.5 rounded-md leading-none btn-tactile ${
+                  onlyNeverPlayed ? "pill-ember-active" : "text-[#9AA4B6] hover:text-white"
                 }`}
                 title="Games with 0m playtime"
               >
@@ -275,8 +273,8 @@ export function Titlebar() {
                   setOnlyNeverPlayed(false);
                   setOnlyRecentlyAdded(!onlyRecentlyAdded);
                 }}
-                className={`inline-flex px-2.5 py-1 rounded-md btn-tactile ${
-                  onlyRecentlyAdded ? "pill-mint-active" : "text-[#8E96A4] hover:text-white"
+                className={`inline-flex items-center justify-center h-7 px-2.5 rounded-md leading-none btn-tactile ${
+                  onlyRecentlyAdded ? "pill-mint-active" : "text-[#9AA4B6] hover:text-white"
                 }`}
                 title="Recently added to Kova"
               >
@@ -285,24 +283,24 @@ export function Titlebar() {
               </button>
             </div>
 
-            <div className="flex items-center p-0.5 rounded-lg bg-[#12151C] border border-white/[0.06] gap-0.5">
+            <div className="flex items-center p-0.5 rounded-lg bg-[#12151C] border border-white/[0.08] gap-0.5">
               <button
                 onClick={() => setViewMode("grid")}
-                className={`p-1 rounded-md btn-tactile ${
-                  viewMode === "grid" ? "pill-ember-active" : "text-[#8E96A4] hover:text-white"
+                className={`inline-flex items-center justify-center w-7 h-7 rounded-md btn-tactile ${
+                  viewMode === "grid" ? "pill-ember-active" : "text-[#7A8294] hover:text-white"
                 }`}
                 title="Grid view"
               >
-                <LayoutGrid className="w-3.5 h-3.5" />
+                <IconGrid className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => setViewMode("list")}
-                className={`p-1 rounded-md btn-tactile ${
-                  viewMode === "list" ? "pill-ember-active" : "text-[#8E96A4] hover:text-white"
+                className={`inline-flex items-center justify-center w-7 h-7 rounded-md btn-tactile ${
+                  viewMode === "list" ? "pill-ember-active" : "text-[#7A8294] hover:text-white"
                 }`}
                 title="Compact list view"
               >
-                <List className="w-3.5 h-3.5" />
+                <IconList className="w-3.5 h-3.5" />
               </button>
             </div>
           </>

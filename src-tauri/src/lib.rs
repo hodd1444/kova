@@ -1,6 +1,7 @@
 mod automation;
 mod commands;
 mod db;
+mod detail_extras;
 mod discord;
 mod error;
 mod hltb;
@@ -392,6 +393,15 @@ pub fn run() {
             commands::get_hotkey_status,
             commands::set_hotkey_recording,
             commands::batch_fetch_missing_hltb,
+            // v1.2 Game Detail tabs
+            commands::scan_game_media,
+            commands::list_game_config_files,
+            commands::read_game_config_file,
+            commands::save_game_config_file,
+            commands::fetch_game_news,
+            commands::fetch_game_achievements,
+            commands::get_game_detail_meta,
+            commands::save_game_detail_meta,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Kova")

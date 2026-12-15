@@ -354,3 +354,80 @@ export interface SessionInput {
 export type NavSection = "library" | "recent" | "software" | "analytics" | "toolbox" | "settings";
 export type SortOption = "recent" | "playtime" | "shortest" | "title" | "size" | "added" | "least" | "oldest";
 export type ViewMode = "grid" | "list";
+
+export interface LocalMediaItem {
+  path: string;
+  fileName: string;
+  kind: "image" | "video";
+  source: "steam" | "medal" | "gamebar" | "nvidia" | "custom" | string;
+  modifiedAt: number;
+  sizeBytes: number;
+}
+
+export interface ConfigFileInfo {
+  path: string;
+  fileName: string;
+  folder: string;
+  sizeBytes: number;
+  modifiedAt: number;
+}
+
+export interface GameNewsItem {
+  id: string;
+  title: string;
+  url: string;
+  author: string;
+  feedLabel: string;
+  date: number;
+  snippet: string;
+  isPatchNote: boolean;
+}
+
+export interface GameNewsResult {
+  sourceLabel: string;
+  items: GameNewsItem[];
+}
+
+export interface SteamAchievementItem {
+  apiName: string;
+  displayName: string;
+  globalPercent: number;
+}
+
+export interface GameAchievementsResult {
+  sourceLabel: string;
+  totalCount: number;
+  items: SteamAchievementItem[];
+}
+
+export interface GameGoalItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface GameTweaksMeta {
+  displayMode?: string;
+  fpsCap?: string;
+  hdr?: string;
+  vsync?: string;
+  launchArgsNote?: string;
+  fixNotes?: string;
+}
+
+export interface GamePerformanceMeta {
+  preset?: string;
+  resolution?: string;
+  upscaling?: string;
+  targetFps?: string;
+  avgFps?: string;
+  gpuDriver?: string;
+  notes?: string;
+}
+
+export interface GameDetailMeta {
+  goals?: GameGoalItem[];
+  tweaks?: GameTweaksMeta;
+  performance?: GamePerformanceMeta;
+  customMediaFolders?: string[];
+}

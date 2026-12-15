@@ -82,7 +82,7 @@ export function ShortcutsModal() {
         {/* Header */}
         <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl pill-ember-active flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-[#181C26] border border-white/[0.08] text-[#F4F5F7] flex items-center justify-center shrink-0">
               <Keyboard className="w-4.5 h-4.5" />
             </div>
             <div>

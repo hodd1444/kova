@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
-  BarChart3,
   Calendar,
   Clock,
   Flame,
   Trash2,
   Trophy,
 } from "lucide-react";
+import { IconChart } from "@/components/icons/FlatIcons";
 import {
   formatDurationDetailed,
   formatPlaytime,
@@ -81,7 +81,7 @@ export function AnalyticsView() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2.5">
-            <BarChart3 className="w-5 h-5 text-[#FF5A36]" />
+            <IconChart className="w-5 h-5 text-[#F4F5F7]" />
             Playtime Analytics
           </h1>
           <p className="text-xs text-[#8B95A7] mt-0.5">

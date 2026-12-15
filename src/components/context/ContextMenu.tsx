@@ -20,6 +20,7 @@ import {
   Tag as TagIcon,
   Trash2,
 } from "lucide-react";
+import { IconTag } from "@/components/icons/FlatIcons";
 import { api, GAME_CATEGORIES, GAME_STATUSES, getStatusMeta } from "@/lib/api";
 import { useGameStore } from "@/store/useGameStore";
 import type { Game, GameCategory, GameStatus, Tag } from "@/types";
@@ -68,7 +69,7 @@ export function ContextMenuHost() {
     origin: string;
     ready: boolean;
   }>({ left: x, top: y, origin: "top left", ready: false });
-  const [submenu, setSubmenu] = useState<"status" | "category" | null>(null);
+  const [submenu, setSubmenu] = useState<"status" | "category" | "tags" | null>(null);
 
   // Globally suppress WebView2 browser context menu ("Save as", "Inspect", "Print", etc.)
   // while keeping native copy/paste inside text inputs and textareas.
@@ -165,7 +166,7 @@ export function ContextMenuHost() {
           transformOrigin: layout.origin,
           visibility: layout.ready ? "visible" : "hidden",
         }}
-        className={`fixed w-[236px] rounded-xl glass-modal p-1.5 text-xs select-none ${
+        className={`fixed w-[244px] rounded-xl glass-modal p-1.5 text-[12.5px] select-none ${
           layout.ready ? "ctx-menu-pop" : ""
         }`}
       >
@@ -195,17 +196,20 @@ function GameMenuItems({
   onClose,
 }: {
   gameId: string;
-  submenu: "status" | "category" | null;
-  setSubmenu: (s: "status" | "category" | null) => void;
+  submenu: "status" | "category" | "tags" | null;
+  setSubmenu: (s: "status" | "category" | "tags" | null) => void;
   menuLeft: number;
   onClose: () => void;
 }) {
   const {
     games,
+    tags,
     activeSession,
     launchGame,
     openGameDetail,
     updateGame,
+    toggleGameTag,
+    createTag,
     fetchGameMedia,
     setMergeSourceGameId,
     setQuitConfirmGameId,
@@ -214,10 +218,13 @@ function GameMenuItems({
   } = useGameStore(
     useShallow((s) => ({
       games: s.games,
+      tags: s.tags,
       activeSession: s.activeSession,
       launchGame: s.launchGame,
       openGameDetail: s.openGameDetail,
       updateGame: s.updateGame,
+      toggleGameTag: s.toggleGameTag,
+      createTag: s.createTag,
       fetchGameMedia: s.fetchGameMedia,
       setMergeSourceGameId: s.setMergeSourceGameId,
       setQuitConfirmGameId: s.setQuitConfirmGameId,
@@ -226,11 +233,33 @@ function GameMenuItems({
     }))
   );
 
+  const [newTagInput, setNewTagInput] = useState("");
   const game: Game | undefined = games.find((g) => g.id === gameId);
   if (!game) return null;
 
   const isRunning = activeSession?.gameId === game.id;
-  const openSubLeft = menuLeft + 430 > window.innerWidth;
+  const openSubLeft = menuLeft + 440 > window.innerWidth;
+  const gameTagIds = new Set(game.tags.map((t) => t.id));
+  const TAG_COLORS = ["#FF5A36", "#2DD4BF", "#F59E0B", "#FB7185", "#14B8A6", "#FF8547"];
+
+  const handleQuickCreateTag = async () => {
+    const trimmed = newTagInput.trim();
+    if (!trimmed) return;
+    const existing = tags.find((t) => t.name.toLowerCase() === trimmed.toLowerCase());
+    if (existing) {
+      if (!gameTagIds.has(existing.id)) {
+        await toggleGameTag(game.id, existing.id);
+      }
+      setNewTagInput("");
+      return;
+    }
+    const color = TAG_COLORS[tags.length % TAG_COLORS.length];
+    const created = await createTag(trimmed, color);
+    if (created) {
+      await toggleGameTag(game.id, created.id);
+    }
+    setNewTagInput("");
+  };
 
   return (
     <div className="space-y-0.5">
@@ -335,6 +364,85 @@ function GameMenuItems({
                 {game.status === st.id && <span className="text-[10px] text-[#FF7152]">✓</span>}
               </button>
             ))}
+          </div>
+        )}
+      </div>
+
+      {/* Tags Submenu */}
+      <div
+        className="relative"
+        onMouseEnter={() => setSubmenu("tags")}
+      >
+        <button
+          type="button"
+          onClick={() => setSubmenu(submenu === "tags" ? null : "tags")}
+          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[#E2E8F0] hover:bg-white/[0.09] transition-colors"
+        >
+          <span className="flex items-center gap-2.5">
+            <IconTag className="w-3.5 h-3.5 text-[#8B95A7]" />
+            <span>Tags</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            {game.tags.length > 0 && (
+              <span className="text-[11px] text-[#8E96A4] tabular-nums">{game.tags.length}</span>
+            )}
+            <ChevronRight className="w-3.5 h-3.5 text-[#6E788C]" />
+          </span>
+        </button>
+
+        {submenu === "tags" && (
+          <div
+            className={`absolute top-0 w-52 rounded-xl glass-modal p-1.5 space-y-1 z-10 ${
+              openSubLeft ? "right-full mr-1.5" : "left-full ml-1.5"
+            }`}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {tags.length > 0 ? (
+              <div className="max-h-48 overflow-y-auto space-y-0.5 no-scrollbar">
+                {tags.map((t) => {
+                  const hasTag = gameTagIds.has(t.id);
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => void toggleGameTag(game.id, t.id)}
+                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors ${
+                        hasTag
+                          ? "bg-[#1C202B] text-white font-medium"
+                          : "text-[#CBD5E1] hover:bg-white/[0.08]"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <IconTag
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: t.color }}
+                        />
+                        <span className="truncate">{t.name}</span>
+                      </span>
+                      {hasTag && <span className="text-[11px] text-[#FF7152] shrink-0">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="px-2.5 py-1 text-[11.5px] text-[#7D879A]">No tags yet</div>
+            )}
+
+            <div className="pt-1 border-t border-white/[0.08]">
+              <input
+                value={newTagInput}
+                onChange={(e) => setNewTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleQuickCreateTag();
+                  }
+                }}
+                placeholder="New tag + Enter..."
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#0C0E13] border border-white/[0.1] focus:border-[#FF5A36]/60 text-[12px] text-white placeholder-[#7D879A] outline-none"
+              />
+            </div>
           </div>
         )}
       </div>

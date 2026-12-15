@@ -77,4 +77,45 @@ impl Database {
         )?;
         Ok(())
     }
+
+    /// Per-game extensible metadata (custom goals, tweak reminders, performance notes, custom media folders).
+    pub fn get_game_detail_meta(&self, game_id: &str) -> AppResult<serde_json::Value> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        let key = format!("game_detail_meta:{game_id}");
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(json) = raw {
+            if let Ok(val) = serde_json::from_str(&json) {
+                return Ok(val);
+            }
+        }
+        Ok(serde_json::json!({}))
+    }
+
+    pub fn save_game_detail_meta(
+        &self,
+        game_id: &str,
+        payload: &serde_json::Value,
+    ) -> AppResult<serde_json::Value> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        let key = format!("game_detail_meta:{game_id}");
+        let json = serde_json::to_string(payload)?;
+        conn.execute(
+            "INSERT INTO settings (key, value_json) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+            params![key, json],
+        )?;
+        Ok(payload.clone())
+    }
 }

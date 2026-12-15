@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.2.0 — Flatter UI & Unified Game Details
+
+Download **Kova_1.2.0_x64-setup.exe** for Windows x64. Quit Kova from the tray before upgrading.
+
+### UI & Visual Polish
+- Flattened the entire interface while keeping Kova's Carbon / Void / Graphite + Signal Ember + Pulse Mint branding: replaced wireframe icons with solid flat-filled icons, added monochrome launcher icons in the sidebar, and reserved Signal Ember highlights strictly for primary CTAs and the 3px sidebar active indicator.
+- Decluttered the Home & Library screen: removed the redundant 4-card overflow strip, duplicate inline search bar, noisy corner launcher/heart badges, and empty 0-count sidebar sources/statuses; added crisp 2px borders on banners/covers, quiet `1`–`5` quick-launch keycaps (expanding to `Alt+1–5` on hold), and unified the flat theme across the Global Spotlight Overlay.
+- Improved readability and accessibility across the app: bumped text sizes and contrast, fixed button/icon/text alignment and the Now Playing clock pill, fixed native `<select>` spacing with auto-sized custom dropdowns, and added quick-jump section navigation and focus rings to Settings.
+- Added a **Tags** submenu to the game right-click context menu with 1-click multi-toggle and inline tag creation.
+
+### Unified Game Detail Page & New Tabs
+- Redesigned Game Details into a full-width, theme-aware continuous surface fading seamlessly from the hero banner with a unified 5-column metric strip, hairline layout, and `scrollbar-gutter: stable` (zero tab-switch shift). Notes, Play Journal, Info, and Performance settings render cleanly as prose/tables until you click **Edit** (or press `N`).
+- **Media & Clips tab**: Auto-scans **Medal.tv** (including custom clip folders from Medal settings), **Steam** screenshots, **Windows Game Bar**, **NVIDIA**, and custom folders, with an image lightbox and 1-click **Set as Banner** / **Set as Cover**.
+- **Progress tab**: Per-game custom **Goals & Checklist** with completion bar (all launchers) plus Steam global achievement rarity.
+- **Tweaks & Config tab**: Launch profile summary, editable tweak reminders, and an inline `.ini` / `.cfg` / `.json` config viewer & editor that automatically creates a timestamped `.kova.bak` backup before saving.
+- **Patch Notes tab**: Official Steam news feed plus cross-launcher title matching and web patch-notes fallback for non-Steam games.
+- **Performance tab**: Save tuned graphics preset, resolution, upscaling (DLSS/FSR/XeSS), target/avg FPS, GPU/driver, and optimization notes per game.
+
 ## v1.1.0 — Library, saves and Discord
 
 Download **Kova_1.1.0_x64-setup.exe** for Windows x64. Quit Kova from the tray before upgrading. Back up your library using Settings → Backup .db before opening the new version, which extends the database schema.

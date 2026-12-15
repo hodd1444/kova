@@ -402,31 +402,55 @@ export function SettingsView() {
         {/* Sticky Header Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-lg font-bold text-white tracking-tight flex items-center gap-2">
-              <SettingsIcon className="w-4.5 h-4.5 text-[#FF5A36]" />
+            <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2.5">
+              <SettingsIcon className="w-5 h-5 text-[#F4F5F7]" />
               Settings
             </h1>
-            <p className="text-[11.5px] text-[#8E96A4]">
+            <p className="text-[13px] text-[#9AA4B6] mt-0.5">
               Tray startup, global overlay, Discord Rich Presence, updates, launchers &amp; motion
             </p>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={() => setOnboardingOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs text-[#E2E8F0] btn-tactile"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#181C26] hover:bg-[#222736] border border-white/[0.1] text-[13px] leading-none text-[#E2E8F0] btn-tactile"
             >
-              <Sparkles className="w-3.5 h-3.5 text-[#FF5A36]" />
-              Setup Wizard
+              <Sparkles className="w-3.5 h-3.5 text-[#FF5A36] shrink-0" />
+              <span>Setup Wizard</span>
             </button>
             <button
               onClick={() => void handleSave()}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl btn-ember text-xs"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg btn-ember text-[13px] leading-none"
             >
-              <Save className="w-3.5 h-3.5" />
-              Save Settings
+              <Save className="w-3.5 h-3.5 shrink-0" />
+              <span>Save Settings</span>
             </button>
           </div>
         </div>
+
+        {/* Accessible Quick-Jump Section Nav */}
+        <nav
+          aria-label="Settings sections"
+          className="flex items-center flex-wrap gap-1.5 pb-1 border-b border-white/[0.06]"
+        >
+          {[
+            { id: "settings-tray", label: "Tray & Overlay" },
+            { id: "settings-appearance", label: "Appearance & Motion" },
+            { id: "settings-launchers", label: "Launchers & Media" },
+            { id: "settings-discord", label: "Discord & Updates" },
+          ].map((sec) => (
+            <button
+              key={sec.id}
+              type="button"
+              onClick={() =>
+                document.getElementById(sec.id)?.scrollIntoView({ behavior: "smooth", block: "start" })
+              }
+              className="h-8 px-3 rounded-lg text-[13px] leading-none text-[#9AA4B6] hover:text-white hover:bg-white/[0.06] transition-colors"
+            >
+              {sec.label}
+            </button>
+          ))}
+        </nav>
 
         {/* Widescreen 2-Column Bento Grid (collapses cleanly to 1-col below xl) */}
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
@@ -434,10 +458,11 @@ export function SettingsView() {
           <div className="space-y-4">
             {/* System Tray, Autostart & Global Hotkey */}
             <section
+              id="settings-tray"
               style={{ ["--stagger-i" as string]: 0 }}
-              className="kova-stagger-item p-4 rounded-2xl glass-panel space-y-3.5"
+              className="kova-stagger-item p-5 rounded-xl glass-panel space-y-4 scroll-mt-4"
             >
-              <h2 className="text-[13px] font-semibold text-white">
+              <h2 className="text-[15px] font-semibold text-white">
                 System Tray, Startup &amp; Global Hotkey
               </h2>
 
@@ -474,7 +499,7 @@ export function SettingsView() {
                     onClick={() => setRecordingHotkey((v) => !v)}
                     className={`px-3 py-1 rounded-lg font-mono text-[12px] font-bold border btn-tactile ${
                       recordingHotkey
-                        ? "pill-ember-active border-[#FF9C6E] animate-pulse"
+                        ? "bg-[#FF5A36]/18 border-[#FF5A36] text-[#FF7152] animate-pulse"
                         : "bg-white/[0.07] hover:bg-white/[0.13] border-white/[0.14] text-white"
                     }`}
                     title="Click and press your desired hotkey combination (Esc to cancel)"
@@ -572,16 +597,17 @@ export function SettingsView() {
 
             {/* Discord Rich Presence */}
             <section
+              id="settings-discord"
               style={{ ["--stagger-i" as string]: 1 }}
-              className="kova-stagger-item p-4 rounded-2xl glass-panel space-y-3.5"
+              className="kova-stagger-item p-5 rounded-xl glass-panel space-y-4 scroll-mt-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-[13px] font-semibold text-white flex items-center gap-2">
+                  <h2 className="text-[15px] font-semibold text-white flex items-center gap-2">
                     <MessageSquare className="w-4 h-4 text-[#2DD4BF]" />
                     Discord Rich Presence
                   </h2>
-                  <p className="text-[11px] text-[#7A8294] mt-0.5">
+                  <p className="text-[12.5px] text-[#9AA4B6] mt-0.5">
                     Native Windows Named-Pipe IPC — shows game, launcher, timer &amp; Steam art.
                   </p>
                 </div>
@@ -682,10 +708,11 @@ export function SettingsView() {
 
             {/* Theme & Motion + Tracker AFK */}
             <section
+              id="settings-appearance"
               style={{ ["--stagger-i" as string]: 2 }}
-              className="kova-stagger-item p-4 rounded-2xl glass-panel space-y-3.5"
+              className="kova-stagger-item p-5 rounded-xl glass-panel space-y-4 scroll-mt-4"
             >
-              <h2 className="text-[13px] font-semibold text-white flex items-center gap-2">
+              <h2 className="text-[15px] font-semibold text-white flex items-center gap-2">
                 <Palette className="w-4 h-4 text-[#FF5A36]" />
                 Appearance, Motion &amp; AFK Tracker
               </h2>
@@ -701,7 +728,7 @@ export function SettingsView() {
                       }}
                       className={`p-2.5 rounded-xl border text-left btn-tactile flex items-center gap-2.5 ${
                         active
-                          ? "pill-ember-active border-transparent"
+                          ? "bg-[#1C202B] border-[#FF5A36]/60 text-white"
                           : "bg-black/25 border-white/[0.07] text-[#8E96A4] hover:border-white/[0.16]"
                       }`}
                     >
@@ -713,7 +740,7 @@ export function SettingsView() {
                         <div className="text-[11.5px] font-bold truncate">{t.name}</div>
                         <div
                           className={`text-[10px] truncate ${
-                            active ? "text-[#08090C]/75" : "text-[#7A8294]"
+                            active ? "text-[#9AA4B6]" : "text-[#7A8294]"
                           }`}
                         >
                           {t.desc}
@@ -960,13 +987,14 @@ export function SettingsView() {
 
             {/* Connected Launchers */}
             <section
+              id="settings-launchers"
               style={{ ["--stagger-i" as string]: 2 }}
-              className="kova-stagger-item p-4 rounded-2xl glass-panel space-y-3"
+              className="kova-stagger-item p-5 rounded-xl glass-panel space-y-3.5 scroll-mt-4"
             >
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-[13px] font-semibold text-white">Connected Launchers</h2>
-                  <p className="text-[11px] text-[#7A8294]">
+                  <h2 className="text-[15px] font-semibold text-white">Connected Launchers</h2>
+                  <p className="text-[12.5px] text-[#9AA4B6] mt-0.5">
                     Select which PC storefronts Kova scans for installed titles.
                   </p>
                 </div>
@@ -1167,22 +1195,23 @@ function ToggleRow({
   onChange: (v: boolean) => void;
 }) {
   return (
-    <label className="flex items-start justify-between gap-3 cursor-pointer">
+    <label className="flex items-start justify-between gap-4 cursor-pointer">
       <div>
-        <div className="text-[13px] font-medium text-[#F4F5F7]">{title}</div>
-        <p className="text-[11.5px] text-[#8E96A4] mt-0.5 leading-snug">{desc}</p>
+        <div className="text-[14px] font-medium text-[#F4F5F7] leading-snug">{title}</div>
+        <p className="text-[12.5px] text-[#9AA4B6] mt-0.5 leading-relaxed">{desc}</p>
       </div>
       <button
         type="button"
         role="switch"
+        aria-label={title}
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={`relative w-9.5 h-5 rounded-full shrink-0 transition-all mt-0.5 ${
-          checked ? "pill-ember-active" : "bg-white/[0.12]"
+        className={`relative w-10 h-5.5 rounded-full shrink-0 transition-colors mt-0.5 ${
+          checked ? "bg-[#FF5A36]" : "bg-white/[0.14]"
         }`}
       >
         <span
-          className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform duration-200 ${
+          className={`absolute top-0.5 left-0.5 w-4.5 h-4.5 rounded-full bg-white shadow transition-transform duration-200 ${
             checked ? "translate-x-[18px]" : "translate-x-0"
           }`}
         />

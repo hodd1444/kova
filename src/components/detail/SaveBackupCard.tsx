@@ -18,7 +18,15 @@ import { api, formatBytes, formatRelativeTime } from "@/lib/api";
 import { useGameStore } from "@/store/useGameStore";
 import type { Game, ModManagerInfo, SaveConfig, SaveSnapshot } from "@/types";
 
-export function SaveBackupCard({ game, accent: _accent }: { game: Game; accent: string }) {
+export function SaveBackupCard({
+  game,
+  accent: _accent,
+  embedded = false,
+}: {
+  game: Game;
+  accent: string;
+  embedded?: boolean;
+}) {
   const showToast = useGameStore((s) => s.showToast);
   const [config, setConfig] = useState<SaveConfig | null>(null);
   const [snapshots, setSnapshots] = useState<SaveSnapshot[]>([]);
@@ -170,15 +178,15 @@ export function SaveBackupCard({ game, accent: _accent }: { game: Game; accent: 
 
   return (
     <div className="space-y-5">
-      {/* Save Backups Bento Card */}
-      <div className="p-5 rounded-2xl glass-panel space-y-3.5">
+      {/* Save Backups Section */}
+      <div className={embedded ? "space-y-3.5" : "p-5 rounded-2xl glass-panel space-y-3.5"}>
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-[#2DD4BF]" />
-              Save Backups
+            <h3 className="text-[14px] font-semibold text-white flex items-center gap-2 leading-none">
+              <ShieldCheck className="w-4 h-4 text-[#2DD4BF] shrink-0" />
+              <span>Save Backups</span>
             </h3>
-            <p className="text-[11px] text-[#7D879A] mt-0.5">
+            <p className="text-[12px] text-[#9AA4B6] mt-1">
               {latest
                 ? `Last snapshot: ${formatRelativeTime(latest.createdAt)} (${formatBytes(latest.sizeBytes)})`
                 : config && config.paths.length > 0
@@ -189,7 +197,11 @@ export function SaveBackupCard({ game, accent: _accent }: { game: Game; accent: 
           <button
             onClick={() => void handleSnapshot()}
             disabled={backingUp}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs btn-ember disabled:opacity-50 shrink-0"
+            className={`inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-[12.5px] leading-none disabled:opacity-50 shrink-0 ${
+              embedded
+                ? "bg-[#181C26] hover:bg-[#222736] border border-white/[0.1] text-[#E2E8F0] font-medium btn-tactile"
+                : "btn-ember"
+            }`}
             title="Create snapshot now (B)"
           >
             {backingUp ? (
@@ -388,13 +400,19 @@ export function SaveBackupCard({ game, accent: _accent }: { game: Game; accent: 
         )}
       </div>
 
-      {/* Configs, Saves & Mod Manager Quick-Links Card */}
+      {/* Configs, Saves & Mod Manager Quick-Links */}
       {((config && (config.paths.length > 0 || config.configPaths.length > 0)) ||
         modManagers.length > 0) && (
-        <div className="p-5 rounded-2xl glass-panel space-y-3">
-          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Wrench className="w-4 h-4 text-[#8B95A7]" />
-            Quick Paths &amp; Mod Managers
+        <div
+          className={
+            embedded
+              ? "pt-4 border-t border-white/[0.07] space-y-3"
+              : "p-5 rounded-2xl glass-panel space-y-3"
+          }
+        >
+          <h3 className="text-[13.5px] font-semibold text-white flex items-center gap-2 leading-none">
+            <Wrench className="w-3.5 h-3.5 text-[#8B95A7] shrink-0" />
+            <span>Quick Paths &amp; Mod Managers</span>
           </h3>
           <div className="flex flex-wrap gap-1.5">
             {config?.paths[0] && (
