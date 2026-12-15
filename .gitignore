@@ -1,0 +1,66 @@
+# Build & bundle outputs
+/dist
+/build
+/out
+/target
+/src-tauri/target
+/src-tauri/gen/schemas
+*.exe
+*.msi
+*.nsis
+*.pdb
+*.d
+*.rlib
+*.dll
+*.so
+*.dylib
+*.zip
+
+# Dependencies & caches
+/node_modules
+/.vite
+/.turbo
+/.cache
+/coverage
+*.tsbuildinfo
+
+# Local runtime data & SQLite databases
+.kova_data/
+.gamecenter_data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Editor, IDE & AI assistant dev directories
+.vscode/
+.idea/
+.cursor/
+.claude/
+.gemini/
+.agents/
+*.swp
+*.swo
+*~
+
+# Scratch, logs, design/dev worksheets & OS clutter
+/branding/
+BRANDING.md
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+bun-debug.log*
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+desktop.ini

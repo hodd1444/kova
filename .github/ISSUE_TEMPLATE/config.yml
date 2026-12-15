@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Kova Releases & Changelog
+    url: https://github.com/hodd1444/kova/releases
+    about: Check the latest Kova releases before reporting an issue that may already be fixed.

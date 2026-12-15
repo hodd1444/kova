@@ -1,0 +1,520 @@
+@import "tailwindcss";
+
+@layer base {
+  :root,
+  [data-theme="obsidian"] {
+    /* Kova Carbon (Default) */
+    --bg-obsidian: #08090c;
+    --bg-sidebar: #0c0e13;
+    --bg-surface: #12151c;
+    --bg-surface-elevated: #181c26;
+    --bg-modal: rgba(14, 17, 23, 0.96);
+    --border-subtle: rgba(255, 255, 255, 0.07);
+    --border-strong: rgba(255, 255, 255, 0.13);
+    --text-primary: #f4f5f7;
+    --text-secondary: #8e96a4;
+    --text-muted: #5c6474;
+
+    /* Strict 2-Accent Kova Brand System */
+    --accent-primary: #ff5a36;
+    --accent-primary-hover: #ff7152;
+    --accent-primary-soft: rgba(255, 90, 54, 0.14);
+    --accent-primary-border: rgba(255, 90, 54, 0.36);
+    --ember-gradient: linear-gradient(135deg, #ff8547 0%, #ff5a36 52%, #e53e1e 100%);
+    --ember-gradient-hover: linear-gradient(135deg, #ff945e 0%, #ff6b4a 52%, #ef4a2a 100%);
+    --mint-gradient: linear-gradient(135deg, #5eead4 0%, #2dd4bf 55%, #0d9488 100%);
+
+    --accent-secondary: #2dd4bf;
+    --accent-secondary-soft: rgba(45, 212, 191, 0.13);
+    --accent-secondary-border: rgba(45, 212, 191, 0.34);
+
+    color-scheme: dark;
+  }
+
+  [data-theme="amoled"] {
+    /* Kova Void (AMOLED) */
+    --bg-obsidian: #000000;
+    --bg-sidebar: #050608;
+    --bg-surface: #0b0d11;
+    --bg-surface-elevated: #12151c;
+    --bg-modal: rgba(8, 10, 14, 0.98);
+    --border-subtle: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text-primary: #ffffff;
+    --text-secondary: #9098a6;
+    --text-muted: #5e6676;
+    color-scheme: dark;
+  }
+
+  [data-theme="slate"] {
+    /* Kova Graphite (Studio) */
+    --bg-obsidian: #101218;
+    --bg-sidebar: #141720;
+    --bg-surface: #1a1e29;
+    --bg-surface-elevated: #212635;
+    --bg-modal: rgba(22, 26, 36, 0.97);
+    --border-subtle: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text-primary: #f8fafc;
+    --text-secondary: #9ca5b4;
+    --text-muted: #697386;
+    color-scheme: dark;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-obsidian);
+    color: var(--text-primary);
+    font-size: 16.5px;
+    font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    user-select: none;
+  }
+
+  html.overlay-transparent,
+  body.overlay-transparent,
+  body.overlay-transparent #root {
+    background-color: transparent !important;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.app-bg {
+  background-color: var(--bg-obsidian);
+}
+
+.sidebar-bg {
+  background-color: var(--bg-sidebar);
+}
+
+/* Crisp elevated panel without heavy per-card backdrop-filter GPU textures */
+.glass-panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.glass-modal {
+  background: var(--bg-modal);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 28px 72px -12px rgba(0, 0, 0, 0.88);
+}
+
+/* True frosted glassy see-through surface for the standalone Spotlight/Raycast overlay */
+.glass-spotlight {
+  background: rgba(11, 13, 19, 0.72);
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 28px 70px -12px rgba(0, 0, 0, 0.82),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* Full-Gradient Primary Highlighted Button + Stylized Hover Sheen */
+.btn-ember {
+  position: relative;
+  overflow: hidden;
+  background-image: var(--ember-gradient);
+  color: #08090c;
+  font-weight: 700;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 6px 18px -6px rgba(255, 90, 54, 0.55);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 180ms ease,
+    opacity 160ms ease;
+}
+
+.btn-ember::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.28) 50%,
+    transparent 80%
+  );
+  transform: translate3d(-135%, 0, 0);
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.btn-ember:hover {
+  background-image: var(--ember-gradient-hover);
+  filter: brightness(1.04);
+}
+
+.btn-ember:hover::after {
+  transform: translate3d(135%, 0, 0);
+}
+
+.btn-ember:active {
+  transform: scale(0.965);
+}
+
+/* Full-gradient active tab/filter pill */
+.pill-ember-active {
+  background-image: var(--ember-gradient);
+  color: #08090c;
+  font-weight: 700;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 4px 14px -5px rgba(255, 90, 54, 0.55);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), filter 160ms ease;
+}
+.pill-ember-active:hover {
+  filter: brightness(1.06);
+}
+
+.pill-mint-active {
+  background-image: var(--mint-gradient);
+  color: #061311;
+  font-weight: 700;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 4px 14px -5px rgba(45, 212, 191, 0.5);
+}
+
+/* Sidebar active nav full-gradient highlight */
+.nav-ember-active {
+  position: relative;
+  background-image: linear-gradient(115deg, #ff8547 0%, #ff5a36 55%, #e53e1e 100%);
+  color: #08090c;
+  font-weight: 700;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 6px 18px -8px rgba(255, 90, 54, 0.65);
+}
+
+.btn-tactile {
+  transition:
+    transform 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    opacity 160ms ease;
+}
+.btn-tactile:active {
+  transform: scale(0.965);
+}
+
+/* Skip layout & paint for off-screen cover cards in large libraries */
+.poster-card-opt {
+  content-visibility: auto;
+  contain-intrinsic-size: 165px 248px;
+}
+
+/* =========================================================================
+ * Smooth, Stylized, GPU-Composited Animations (ONLY transform & opacity!)
+ * Zero JS overhead, zero layout thrash, zero box-shadow keyframes.
+ * ========================================================================= */
+
+@keyframes kova-view-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes kova-modal-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes kova-backdrop-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes kova-toast-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes kova-stagger-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes kova-bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes kova-pulse-ring {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.85;
+  }
+  75% {
+    transform: scale(2.25);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.25);
+    opacity: 0;
+  }
+}
+
+@keyframes kova-shimmer {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes ctx-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translate3d(0, -3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kova-splash-logo {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes kova-splash-bar {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.kova-splash-logo {
+  animation: kova-splash-logo 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kova-splash-bar {
+  transform-origin: left center;
+  animation: kova-splash-bar 640ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+}
+
+.kova-view-enter {
+  animation: kova-view-enter 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kova-modal-enter {
+  animation: kova-modal-enter 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kova-backdrop-enter {
+  animation: kova-backdrop-enter 180ms ease-out both;
+}
+
+.kova-toast-enter {
+  animation: kova-toast-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kova-stagger-item {
+  animation: kova-stagger-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(min(var(--stagger-i, 0), 8) * 34ms);
+}
+
+.kova-bar-grow {
+  transform-origin: left center;
+  animation: kova-bar-grow 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kova-pulse-ring {
+  animation: kova-pulse-ring 2.1s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+.kova-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.05) 50%,
+    transparent 100%
+  );
+  animation: kova-shimmer 1.4s linear infinite;
+}
+
+.ctx-menu-pop {
+  animation: ctx-pop 140ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Smooth GPU card lift with stylized diagonal sheen on hover */
+.kova-card-lift {
+  transition: transform 230ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease;
+}
+.kova-card-lift:hover {
+  transform: translate3d(0, -4px, 0);
+}
+
+.kova-hero-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 30%,
+    rgba(255, 133, 71, 0.09) 48%,
+    rgba(255, 255, 255, 0.08) 52%,
+    transparent 70%
+  );
+  transform: translate3d(-125%, 0, 0);
+  transition: transform 720ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 5;
+}
+.kova-hero-sheen:hover::after {
+  transform: translate3d(125%, 0, 0);
+}
+
+/* Alt-key quick-launch keycap highlight */
+.kova-keycap {
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    color 160ms ease,
+    border-color 160ms ease;
+}
+.kova-keycap-armed {
+  background-image: var(--ember-gradient) !important;
+  color: #08090c !important;
+  border-color: #ff9c6e !important;
+  transform: scale(1.1);
+}
+
+/* Respect OS & in-app Reduced Motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .kova-view-enter,
+  .kova-modal-enter,
+  .kova-backdrop-enter,
+  .kova-toast-enter,
+  .kova-stagger-item,
+  .kova-bar-grow,
+  .kova-pulse-ring,
+  .kova-splash-logo,
+  .kova-splash-bar,
+  .kova-shimmer::after,
+  .ctx-menu-pop {
+    animation: none !important;
+  }
+  .kova-card-lift,
+  .kova-hero-sheen::after,
+  .btn-ember,
+  .btn-ember::after,
+  .pill-ember-active,
+  .btn-tactile,
+  .kova-keycap {
+    transition: none !important;
+  }
+}
+
+[data-reduce-motion="true"] .kova-view-enter,
+[data-reduce-motion="true"] .kova-modal-enter,
+[data-reduce-motion="true"] .kova-backdrop-enter,
+[data-reduce-motion="true"] .kova-toast-enter,
+[data-reduce-motion="true"] .kova-stagger-item,
+[data-reduce-motion="true"] .kova-bar-grow,
+[data-reduce-motion="true"] .kova-pulse-ring,
+[data-reduce-motion="true"] .kova-splash-logo,
+[data-reduce-motion="true"] .kova-splash-bar,
+[data-reduce-motion="true"] .kova-shimmer::after,
+[data-reduce-motion="true"] .ctx-menu-pop {
+  animation: none !important;
+}
+
+[data-reduce-motion="true"] .kova-card-lift,
+[data-reduce-motion="true"] .kova-hero-sheen::after,
+[data-reduce-motion="true"] .btn-ember,
+[data-reduce-motion="true"] .btn-ember::after,
+[data-reduce-motion="true"] .pill-ember-active,
+[data-reduce-motion="true"] .btn-tactile,
+[data-reduce-motion="true"] .kova-keycap {
+  transition: none !important;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(142, 150, 164, 0.16);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 90, 54, 0.5);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

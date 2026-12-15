@@ -1,0 +1,75 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kova",
+  "mainBinaryName": "Kova",
+  "version": "1.0.0",
+  "identifier": "com.kova.desktop",
+  "build": {
+    "beforeDevCommand": "bun run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "bun run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Kova",
+        "width": 1380,
+        "height": 860,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "center": true,
+        "decorations": false,
+        "visible": false,
+        "backgroundColor": "#08090C",
+        "resizable": true,
+        "additionalBrowserArgs": "--disable-gpu-shader-disk-cache --js-flags=--max-old-space-size=128 --renderer-process-limit=2"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://asset.localhost https://shared.fastly.steamstatic.com https://cdn.cloudflare.steamstatic.com https://cdn2.steamgriddb.com data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$LOCALAPPDATA/Kova/cache/**",
+          "$LOCALAPPDATA/Gamecenter/cache/**"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Kova",
+    "copyright": "Copyright © 2026 Kova",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
+    "category": "Game",
+    "shortDescription": "Lightweight Rust desktop game library, playtime tracker, and gamer's toolbox",
+    "longDescription": "Kova unifies your Steam, Epic, Xbox, Battle.net, Ubisoft, EA, Riot, and custom PC games with keyboard-first quick launching, ultra-lightweight playtime tracking, save backups, and native Discord Rich Presence.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "installer/header.bmp",
+        "sidebarImage": "installer/sidebar.bmp",
+        "installerHooks": "installer/hooks.nsh",
+        "installMode": "currentUser",
+        "compression": "lzma",
+        "displayLanguageSelector": false,
+        "startMenuFolder": "Kova"
+      }
+    }
+  }
+}
