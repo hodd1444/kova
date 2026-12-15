@@ -256,18 +256,16 @@ pub fn run() {
                 }
             }
 
-            // Delayed silent update check (never slows down startup)
+            // Delayed silent update check (always from hodd1444/kova, never slows startup)
             if initial_settings.check_updates_on_startup {
-                if let Some(repo) = initial_settings.update_repo.clone() {
-                    let app_upd = handle.clone();
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
-                        let result = updater::check_for_updates(Some(&repo)).await;
-                        if result.update_available {
-                            let _ = app_upd.emit("kova:update-available", result);
-                        }
-                    });
-                }
+                let app_upd = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                    let result = updater::check_for_updates().await;
+                    if result.update_available {
+                        let _ = app_upd.emit("kova:update-available", result);
+                    }
+                });
             }
 
             // One-time background pass to shrink oversized cached artwork (skips instantly via sentinel)
@@ -388,6 +386,7 @@ pub fn run() {
             commands::fetch_game_hltb,
             commands::set_game_hltb,
             commands::check_for_updates,
+            commands::download_and_install_update,
             commands::hide_overlay,
             commands::open_game_from_overlay,
             commands::get_hotkey_status,

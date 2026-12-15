@@ -14,7 +14,12 @@ import { useKeyboardNav } from "@/hooks/useKeyboardNav";
 import { api } from "@/lib/api";
 import { playBackupSound } from "@/lib/sounds";
 import { useGameStore } from "@/store/useGameStore";
-import type { ActiveSessionInfo, SaveSnapshot, UpdateCheckResult } from "@/types";
+import type {
+  ActiveSessionInfo,
+  SaveSnapshot,
+  UpdateCheckResult,
+  UpdateDownloadProgress,
+} from "@/types";
 
 const AnalyticsView = lazy(() => import("@/components/analytics/AnalyticsView").then(m => ({ default: m.AnalyticsView })));
 const ToolboxView = lazy(() => import("@/components/toolbox/ToolboxView").then(m => ({ default: m.ToolboxView })));
@@ -49,6 +54,7 @@ export default function App() {
     scanLaunchers,
     openGameDetail,
     setAvailableUpdate,
+    setUpdateDownload,
     setDroppedExePath,
     setAddManualModalOpen,
     showToast,
@@ -73,6 +79,7 @@ export default function App() {
       scanLaunchers: s.scanLaunchers,
       openGameDetail: s.openGameDetail,
       setAvailableUpdate: s.setAvailableUpdate,
+      setUpdateDownload: s.setUpdateDownload,
       setDroppedExePath: s.setDroppedExePath,
       setAddManualModalOpen: s.setAddManualModalOpen,
       showToast: s.showToast,
@@ -167,6 +174,13 @@ export default function App() {
         }
       })
     );
+    register(
+      listen<UpdateDownloadProgress>("kova:update-download-progress", (ev) => {
+        if (ev.payload) {
+          setUpdateDownload(ev.payload);
+        }
+      })
+    );
 
     // Native OS drag-and-drop for .exe / .lnk / .bat / .cmd custom game import
     register(
@@ -202,6 +216,7 @@ export default function App() {
     setActiveSession,
     setAddManualModalOpen,
     setAvailableUpdate,
+    setUpdateDownload,
     setDroppedExePath,
     showToast,
   ]);

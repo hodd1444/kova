@@ -593,22 +593,54 @@ impl Database {
 
         if let Some(game_id) = existing_game_id {
             // Update source fields
-            conn.execute(
-                "UPDATE game_sources
-                 SET launch_uri = COALESCE(?1, launch_uri),
-                     executable_path = COALESCE(?2, executable_path),
-                     launch_args = COALESCE(?3, launch_args),
-                     install_dir = COALESCE(?4, install_dir)
-                 WHERE provider = ?5 AND external_id = ?6",
-                params![
-                    item.launch_uri,
-                    item.executable_path,
-                    item.launch_args,
-                    item.install_dir,
-                    item.provider,
-                    item.external_id,
-                ],
-            )?;
+            let existing_exe: Option<String> = conn
+                .query_row(
+                    "SELECT executable_path FROM game_sources WHERE provider = ?1 AND external_id = ?2",
+                    params![item.provider, item.external_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten();
+            let stale_launcher = existing_exe
+                .as_deref()
+                .map(crate::providers::is_launcher_or_helper_exe)
+                .unwrap_or(false);
+
+            if stale_launcher {
+                conn.execute(
+                    "UPDATE game_sources
+                     SET launch_uri = COALESCE(?1, launch_uri),
+                         executable_path = ?2,
+                         launch_args = ?3,
+                         install_dir = COALESCE(?4, install_dir)
+                     WHERE provider = ?5 AND external_id = ?6",
+                    params![
+                        item.launch_uri,
+                        item.executable_path,
+                        item.launch_args,
+                        item.install_dir,
+                        item.provider,
+                        item.external_id,
+                    ],
+                )?;
+            } else {
+                conn.execute(
+                    "UPDATE game_sources
+                     SET launch_uri = COALESCE(?1, launch_uri),
+                         executable_path = COALESCE(?2, executable_path),
+                         launch_args = COALESCE(?3, launch_args),
+                         install_dir = COALESCE(?4, install_dir)
+                     WHERE provider = ?5 AND external_id = ?6",
+                    params![
+                        item.launch_uri,
+                        item.executable_path,
+                        item.launch_args,
+                        item.install_dir,
+                        item.provider,
+                        item.external_id,
+                    ],
+                )?;
+            }
 
             // Credit only cumulative time beyond automatic sessions for this provider.
             // A repeated scan, a delayed provider update or a manual session adds no duplicate time.

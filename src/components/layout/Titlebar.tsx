@@ -2,9 +2,10 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useShallow } from "zustand/react/shallow";
 import {
-  ArrowUpCircle,
   ChevronLeft,
   ChevronRight,
+  Download,
+  Loader2,
   Minus,
   PanelLeftClose,
   PanelLeftOpen,
@@ -24,6 +25,8 @@ export function Titlebar() {
     selectedGameId,
     activeSession,
     availableUpdate,
+    updateDownload,
+    startUpdateDownload,
     onlyInstalled,
     onlyFavorites,
     onlyNeverPlayed,
@@ -55,6 +58,8 @@ export function Titlebar() {
       selectedGameId: s.selectedGameId,
       activeSession: s.activeSession,
       availableUpdate: s.availableUpdate,
+      updateDownload: s.updateDownload,
+      startUpdateDownload: s.startUpdateDownload,
       onlyInstalled: s.onlyInstalled,
       onlyFavorites: s.onlyFavorites,
       onlyNeverPlayed: s.onlyNeverPlayed,
@@ -156,20 +161,47 @@ export function Titlebar() {
           </button>
         )}
 
-        {availableUpdate?.updateAvailable && (
+        {(updateDownload || availableUpdate?.updateAvailable) && (
           <button
+            type="button"
+            disabled={Boolean(updateDownload)}
             onClick={() => {
-              if (availableUpdate.downloadUrl) {
+              if (availableUpdate?.downloadUrl && /\.(exe|msi)$/i.test(availableUpdate.downloadUrl)) {
+                void startUpdateDownload();
+              } else if (availableUpdate?.downloadUrl) {
                 void openUrl(availableUpdate.downloadUrl);
               } else {
                 setSection("settings");
               }
             }}
-            className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full pill-mint-active text-[11px] btn-tactile ml-1"
-            title={`Update available: v${availableUpdate.latestVersion}`}
+            className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[12px] leading-none font-semibold btn-tactile ml-1 border ${
+              updateDownload
+                ? "bg-[#FF5A36]/15 border-[#FF5A36]/40 text-[#FF8547]"
+                : "bg-[#2DD4BF]/14 border-[#2DD4BF]/40 text-[#2DD4BF] hover:bg-[#2DD4BF]/22"
+            }`}
+            title={
+              updateDownload
+                ? updateDownload.phase === "launching"
+                  ? "Launching installer and closing Kova..."
+                  : `Downloading Kova v${availableUpdate?.latestVersion ?? ""} (${updateDownload.percent}%)`
+                : `Click to download and install Kova v${availableUpdate?.latestVersion}`
+            }
           >
-            <ArrowUpCircle className="w-3.5 h-3.5" />
-            v{availableUpdate.latestVersion}
+            {updateDownload ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span className="tabular-nums">
+                  {updateDownload.phase === "launching"
+                    ? "Installing..."
+                    : `Updating ${updateDownload.percent}%`}
+                </span>
+              </>
+            ) : (
+              <>
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>Update v{availableUpdate?.latestVersion}</span>
+              </>
+            )}
           </button>
         )}
       </div>

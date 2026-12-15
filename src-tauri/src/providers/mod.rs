@@ -129,11 +129,12 @@ where
         let raw_discovered = provider.scan_installed();
 
         let seen = raw_discovered.iter().map(|g| g.external_id.clone()).collect();
-        for item in raw_discovered {
+        for mut item in raw_discovered {
             if classifier::is_ignored_service(&item.title, &item.provider, &item.external_id) {
                 report.skipped_services += 1;
                 continue;
             }
+            sanitize_discovered_game(&mut item);
             report.discovered_count += 1;
             match db.upsert_discovered_game(&item) {
                 Ok((_, true)) => report.newly_added += 1,
@@ -147,6 +148,166 @@ where
     }
 
     Ok(report)
+}
+
+/// Known store/client launcher & helper executables that must NEVER be stored as a game's direct `.exe`.
+const LAUNCHER_OR_HELPER_EXES: &[&str] = &[
+    "riotclientservices",
+    "riotclientux",
+    "riotclientcrashhandler",
+    "epicgameslauncher",
+    "epicwebhelper",
+    "steam.exe",
+    "steamwebhelper",
+    "battle.net",
+    "blizzardbrowser",
+    "eadesktop",
+    "ealauncher",
+    "eabackgroundservice",
+    "origin.exe",
+    "upc.exe",
+    "ubisoftconnect",
+    "galaxyclient",
+    "unins",
+    "crashreport",
+    "crashhandler",
+    "unitycrashhandler",
+    "easyanticheat",
+    "beservice",
+    "battleye",
+    "vcredist",
+    "vc_redist",
+    "dxsetup",
+    "ue4prereq",
+    "ueprereq",
+    "prereqsetup",
+    "redist",
+    "setup.exe",
+    "installer",
+    "webview2",
+    "cefsubprocess",
+];
+
+pub fn is_launcher_or_helper_exe(path: &str) -> bool {
+    let lower = path.trim().replace('/', "\\").to_lowercase();
+    let file_name = lower.rsplit('\\').next().unwrap_or(&lower);
+    LAUNCHER_OR_HELPER_EXES
+        .iter()
+        .any(|pat| file_name.contains(pat))
+}
+
+fn norm_alnum(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect()
+}
+
+/// Scans a game's install directory (up to depth 4) to find its direct game `.exe`,
+/// strictly rejecting store launchers, anti-cheat services, crash handlers, and redistributables.
+pub fn find_direct_game_exe(install_dir: &str, game_title: &str) -> Option<String> {
+    let root = Path::new(install_dir);
+    if !root.is_dir() {
+        return None;
+    }
+    let norm_title = norm_alnum(game_title);
+    let mut best: Option<(i64, u64, String)> = None;
+
+    for entry in walkdir::WalkDir::new(root)
+        .max_depth(4)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let is_exe = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("exe"))
+            .unwrap_or(false);
+        if !is_exe {
+            continue;
+        }
+        let path_str = path.to_string_lossy().to_string();
+        if is_launcher_or_helper_exe(&path_str) {
+            continue;
+        }
+
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let stem = path
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        let norm_stem = norm_alnum(stem);
+
+        let mut score: i64 = 0;
+        if file_name.contains("-win64-shipping.exe") || file_name.contains("-win32-shipping.exe") {
+            score += 120;
+        }
+        if !norm_title.is_empty() && !norm_stem.is_empty() {
+            if norm_stem == norm_title {
+                score += 100;
+            } else if norm_stem.contains(&norm_title) || norm_title.contains(&norm_stem) {
+                score += 65;
+            }
+        }
+        if file_name.contains("launcher")
+            || file_name.contains("bootstrap")
+            || file_name.contains("config")
+            || file_name.contains("server")
+            || file_name.contains("dedicated")
+            || file_name.contains("benchmark")
+            || file_name.contains("updater")
+        {
+            score -= 60;
+        }
+        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        let replace = match &best {
+            None => true,
+            Some((best_score, best_size, _)) => {
+                score > *best_score || (score == *best_score && size > *best_size)
+            }
+        };
+        if replace {
+            best = Some((score, size, path_str));
+        }
+    }
+
+    best.map(|(_, _, p)| p)
+}
+
+/// Ensures a discovered game never stores a store launcher `.exe` (such as `RiotClientServices.exe`).
+pub fn sanitize_discovered_game(item: &mut DiscoveredGame) {
+    let rejected_launcher = item
+        .executable_path
+        .as_deref()
+        .map(is_launcher_or_helper_exe)
+        .unwrap_or(false);
+
+    if rejected_launcher {
+        item.executable_path = None;
+        item.launch_args = None;
+    }
+
+    let missing_or_nonexistent = item
+        .executable_path
+        .as_deref()
+        .map(|p| p.trim().is_empty() || !Path::new(p).exists())
+        .unwrap_or(true);
+
+    if missing_or_nonexistent {
+        if let Some(dir) = item.install_dir.as_deref() {
+            if let Some(direct_exe) = find_direct_game_exe(dir, &item.title) {
+                item.executable_path = Some(direct_exe);
+            }
+        }
+    }
 }
 
 /// Launches a game via a custom executable override (e.g. SKSE/Modded Launch Profile).
@@ -172,8 +333,48 @@ pub fn launch_custom_executable(
             cmd.arg(part);
         }
     }
-    cmd.spawn()
-        .map_err(|e| AppError::Launch(format!("Failed to start {exe}: {e}")))?;
+    match cmd.spawn() {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            #[cfg(windows)]
+            if e.raw_os_error() == Some(740) {
+                return shell_execute_exe(exe, args, working_dir);
+            }
+            Err(AppError::Launch(format!("Failed to start {exe}: {e}")))
+        }
+    }
+}
+
+#[cfg(windows)]
+fn shell_execute_exe(exe: &str, args: Option<&str>, working_dir: Option<&str>) -> AppResult<()> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let verb: Vec<u16> = "open\0".encode_utf16().collect();
+    let file: Vec<u16> = format!("{exe}\0").encode_utf16().collect();
+    let params_w: Option<Vec<u16>> = args
+        .filter(|a| !a.trim().is_empty())
+        .map(|a| format!("{a}\0").encode_utf16().collect());
+    let dir_w: Option<Vec<u16>> = working_dir
+        .filter(|d| !d.trim().is_empty())
+        .map(|d| format!("{d}\0").encode_utf16().collect());
+
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            params_w.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+            dir_w.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+
+    if result <= 32 {
+        return Err(AppError::Launch(format!(
+            "Windows could not launch \"{exe}\" (ShellExecuteW error code {result})"
+        )));
+    }
     Ok(())
 }
 
@@ -289,9 +490,21 @@ pub fn launch_source(source: &GameSource) -> AppResult<()> {
                 cmd.arg(part);
             }
         }
-        cmd.spawn()
-            .map_err(|e| AppError::Launch(format!("Failed to start {exe}: {e}")))?;
-        return Ok(());
+        match cmd.spawn() {
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                #[cfg(windows)]
+                if e.raw_os_error() == Some(740) {
+                    let wd = source
+                        .install_dir
+                        .as_deref()
+                        .filter(|d| Path::new(d).exists())
+                        .or_else(|| exe_path.parent().and_then(|p| p.to_str()));
+                    return shell_execute_exe(exe, source.launch_args.as_deref(), wd);
+                }
+                return Err(AppError::Launch(format!("Failed to start {exe}: {e}")));
+            }
+        }
     }
 
     Err(AppError::Launch(

@@ -172,6 +172,8 @@ export const api = {
     compHours: number | null
   ) => invoke<Game>("set_game_hltb", { gameId, mainHours, extraHours, compHours }),
   checkForUpdates: () => invoke<UpdateCheckResult>("check_for_updates"),
+  downloadAndInstallUpdate: (downloadUrl: string, version: string) =>
+    invoke<void>("download_and_install_update", { downloadUrl, version }),
   hideOverlay: () => invoke<void>("hide_overlay"),
   openGameFromOverlay: (gameId: string) =>
     invoke<void>("open_game_from_overlay", { gameId }),

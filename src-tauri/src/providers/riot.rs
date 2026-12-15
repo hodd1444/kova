@@ -1,17 +1,10 @@
 use crate::models::DiscoveredGame;
-use crate::providers::LauncherProvider;
-use serde::Deserialize;
+use crate::providers::{find_direct_game_exe, LauncherProvider};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub struct RiotProvider;
-
-#[derive(Debug, Deserialize)]
-struct RiotInstalls {
-    rc_live: Option<String>,
-    rc_default: Option<String>,
-}
 
 impl LauncherProvider for RiotProvider {
     fn id(&self) -> &'static str {
@@ -26,17 +19,7 @@ impl LauncherProvider for RiotProvider {
         let program_data = PathBuf::from(
             std::env::var("PROGRAMDATA").unwrap_or_else(|_| "C:\\ProgramData".into()),
         );
-        let riot_dir = program_data.join("Riot Games");
-        let installs_json = riot_dir.join("RiotClientInstalls.json");
-
-        let riot_client_exe = fs::read_to_string(&installs_json)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<RiotInstalls>(&raw).ok())
-            .and_then(|ri| ri.rc_live.or(ri.rc_default))
-            .map(|p| p.replace('/', "\\"))
-            .filter(|p| Path::new(p).exists());
-
-        let metadata_dir = riot_dir.join("Metadata");
+        let metadata_dir = program_data.join("Riot Games").join("Metadata");
         let Ok(products) = fs::read_dir(&metadata_dir) else {
             return Vec::new();
         };
@@ -61,9 +44,7 @@ impl LauncherProvider for RiotProvider {
                 let Ok(raw) = fs::read_to_string(&fp) else {
                     continue;
                 };
-                if let Some(game) =
-                    parse_riot_product_yaml(fname, &raw, riot_client_exe.as_deref())
-                {
+                if let Some(game) = parse_riot_product_yaml(fname, &raw) {
                     let dir_exists = game
                         .install_dir
                         .as_deref()
@@ -80,11 +61,38 @@ impl LauncherProvider for RiotProvider {
     }
 }
 
-pub fn parse_riot_product_yaml(
-    file_name: &str,
-    yaml: &str,
-    riot_client_exe: Option<&str>,
-) -> Option<DiscoveredGame> {
+/// Resolves the direct game executable inside a Riot game's install folder,
+/// never returning `RiotClientServices.exe` or any Riot Client launcher binary.
+fn find_riot_game_exe(product: &str, install_dir: &str, title: &str) -> Option<String> {
+    let root = Path::new(install_dir);
+    let known_candidates: &[&str] = match product.to_lowercase().as_str() {
+        "valorant" => &[
+            r"ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe",
+            "VALORANT.exe",
+        ],
+        "league_of_legends" => &[
+            r"Game\League of Legends.exe",
+            "LeagueClient.exe",
+        ],
+        "bacon" => &["LoR.exe"],
+        "lion" => &[
+            r"Lion\Binaries\Win64\Lion-Win64-Shipping.exe",
+            "2XKO.exe",
+        ],
+        _ => &[],
+    };
+
+    for rel in known_candidates {
+        let p = root.join(rel);
+        if p.is_file() {
+            return Some(p.to_string_lossy().to_string());
+        }
+    }
+
+    find_direct_game_exe(install_dir, title)
+}
+
+pub fn parse_riot_product_yaml(file_name: &str, yaml: &str) -> Option<DiscoveredGame> {
     // e.g. "valorant.live.product_settings.yaml" -> product="valorant", patchline="live"
     let stem = file_name.strip_suffix(".product_settings.yaml")?;
     let mut parts = stem.split('.');
@@ -122,15 +130,10 @@ pub fn parse_riot_product_yaml(
             .join(" "),
     };
 
-    let (executable_path, launch_args) = match riot_client_exe {
-        Some(exe) => (
-            Some(exe.to_string()),
-            Some(format!(
-                "--launch-product={product} --launch-patchline={patchline}"
-            )),
-        ),
-        None => (None, None),
-    };
+    // Always point directly to the game's own executable inside `install_dir` (never RiotClientServices.exe)
+    let executable_path = install_dir
+        .as_deref()
+        .and_then(|dir| find_riot_game_exe(product, dir, &title));
 
     Some(DiscoveredGame {
         provider: "riot".into(),
@@ -139,7 +142,7 @@ pub fn parse_riot_product_yaml(
         install_dir,
         executable_path,
         launch_uri: None,
-        launch_args,
+        launch_args: None,
         install_size_bytes: None,
         imported_seconds: None,
         last_played_at: None,
@@ -157,20 +160,17 @@ mod tests {
 product_install_full_path: "C:/Riot Games/VALORANT/live"
 product_install_root: "C:/Riot Games"
 "#;
-        let g = parse_riot_product_yaml(
-            "valorant.live.product_settings.yaml",
-            yaml,
-            Some("C:\\Riot Games\\Riot Client\\RiotClientServices.exe"),
-        )
-        .unwrap();
+        let g = parse_riot_product_yaml("valorant.live.product_settings.yaml", yaml).unwrap();
         assert_eq!(g.title, "VALORANT");
         assert_eq!(
             g.install_dir.as_deref(),
             Some("C:\\Riot Games\\VALORANT\\live")
         );
         assert!(g
-            .launch_args
-            .unwrap()
-            .contains("--launch-product=valorant"));
+            .executable_path
+            .as_deref()
+            .map(|p| !p.to_lowercase().contains("riotclientservices"))
+            .unwrap_or(true));
+        assert!(g.launch_args.is_none());
     }
 }

@@ -225,6 +225,54 @@ impl MediaManager {
             }
         }
 
+        // 3b. Universal non-Steam fallback (PCGamingWiki + Wikipedia) for Riot, Battle.net,
+        // Epic, GOG, Xbox, and Manual titles that aren't on Steam (e.g. VALORANT, League of Legends).
+        if cover_path.is_none()
+            || hero_path.is_none()
+            || description.is_none()
+            || developer.is_none()
+            || genres.is_none()
+        {
+            if let Some(pcgw) = self.fetch_pcgamingwiki_metadata(&game.title).await {
+                if cover_path.is_none() {
+                    if let Some(url) = pcgw.cover_url {
+                        let dst = game_dir.join("cover.jpg");
+                        if self.download_to(&url, &dst).await.is_ok() {
+                            cover_path = Some(dst.to_string_lossy().to_string());
+                        }
+                    }
+                }
+                if developer.is_none() {
+                    developer = pcgw.developer;
+                }
+                if genres.is_none() && !pcgw.genres.is_empty() {
+                    genres = Some(pcgw.genres);
+                }
+            }
+
+            if cover_path.is_none() || description.is_none() {
+                if let Some((wiki_desc, wiki_img)) = self.fetch_wikipedia_fallback(&game.title).await
+                {
+                    if description.is_none() {
+                        description = wiki_desc;
+                    }
+                    if cover_path.is_none() {
+                        if let Some(url) = wiki_img {
+                            let dst = game_dir.join("cover.jpg");
+                            if self.download_to(&url, &dst).await.is_ok() {
+                                cover_path = Some(dst.to_string_lossy().to_string());
+                            }
+                        }
+                    }
+                }
+            }
+
+            // If we found cover art but no separate landscape hero, reuse cover so detail view isn't blank
+            if hero_path.is_none() && cover_path.is_some() {
+                hero_path = cover_path.clone();
+            }
+        }
+
         // 4. Extract adaptive vibrant accent color from hero or cover art
         let accent_color = hero_path
             .as_deref()
@@ -660,6 +708,188 @@ fn urlencoding_simple(s: &str) -> String {
         }
     }
     out
+}
+
+struct PcgwMetadata {
+    cover_url: Option<String>,
+    developer: Option<String>,
+    genres: Vec<String>,
+}
+
+impl MediaManager {
+    /// Queries PCGamingWiki's public Cargo API for non-Steam PC games (VALORANT, League of Legends,
+    /// Fortnite, Escape from Tarkov, Minecraft, Battle.net titles, etc.).
+    async fn fetch_pcgamingwiki_metadata(&self, title: &str) -> Option<PcgwMetadata> {
+        let cleaned = title.trim();
+        if cleaned.len() < 2 {
+            return None;
+        }
+        let sql_title = cleaned.replace('\'', "\\'");
+        let where_clause = format!("Infobox_game._pageName='{sql_title}'");
+        let resp = self
+            .http
+            .get("https://www.pcgamingwiki.com/w/api.php")
+            .query(&[
+                ("action", "cargoquery"),
+                ("tables", "Infobox_game"),
+                (
+                    "fields",
+                    "Infobox_game._pageName=Page,Infobox_game.Cover_URL=Cover,Infobox_game.Developers=Developers,Infobox_game.Genres=Genres",
+                ),
+                ("where", where_clause.as_str()),
+                ("limit", "3"),
+                ("format", "json"),
+            ])
+            .send()
+            .await
+            .ok()?;
+
+        let mut json: serde_json::Value = resp.json().await.ok()?;
+        let mut arr = json
+            .get("cargoquery")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        if arr.is_empty() {
+            let like_clause = format!("Infobox_game._pageName LIKE '%{sql_title}%'");
+            if let Ok(r2) = self
+                .http
+                .get("https://www.pcgamingwiki.com/w/api.php")
+                .query(&[
+                    ("action", "cargoquery"),
+                    ("tables", "Infobox_game"),
+                    (
+                        "fields",
+                        "Infobox_game._pageName=Page,Infobox_game.Cover_URL=Cover,Infobox_game.Developers=Developers,Infobox_game.Genres=Genres",
+                    ),
+                    ("where", like_clause.as_str()),
+                    ("limit", "5"),
+                    ("format", "json"),
+                ])
+                .send()
+                .await
+            {
+                if let Ok(j2) = r2.json::<serde_json::Value>().await {
+                    json = j2;
+                    arr = json
+                        .get("cargoquery")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                }
+            }
+        }
+
+        let target_norm: String = cleaned
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
+
+        let best = arr
+            .iter()
+            .filter_map(|row| row.get("title"))
+            .find(|t| {
+                let page = t.get("Page").and_then(|v| v.as_str()).unwrap_or("");
+                let norm: String = page
+                    .to_lowercase()
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .collect();
+                norm == target_norm || norm.starts_with(&target_norm)
+            })
+            .or_else(|| arr.first().and_then(|row| row.get("title")))?;
+
+        let cover_url = best
+            .get("Cover")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| s.starts_with("http"))
+            .map(|s| s.to_string());
+
+        let developer = best
+            .get("Developers")
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.split(',').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
+        let genres: Vec<String> = best
+            .get("Genres")
+            .and_then(|v| v.as_str())
+            .map(|s| {
+                s.split(',')
+                    .map(str::trim)
+                    .filter(|g| !g.is_empty())
+                    .take(4)
+                    .map(|g| g.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if cover_url.is_none() && developer.is_none() && genres.is_empty() {
+            return None;
+        }
+
+        Some(PcgwMetadata {
+            cover_url,
+            developer,
+            genres,
+        })
+    }
+
+    /// Queries Wikipedia's public search + REST summary API for a game description & cover fallback.
+    async fn fetch_wikipedia_fallback(
+        &self,
+        title: &str,
+    ) -> Option<(Option<String>, Option<String>)> {
+        let search_q = format!("{title} video game");
+        let resp = self
+            .http
+            .get("https://en.wikipedia.org/w/api.php")
+            .query(&[
+                ("action", "query"),
+                ("list", "search"),
+                ("srsearch", search_q.as_str()),
+                ("srlimit", "3"),
+                ("format", "json"),
+            ])
+            .send()
+            .await
+            .ok()?;
+
+        let json: serde_json::Value = resp.json().await.ok()?;
+        let page_title = json
+            .pointer("/query/search/0/title")
+            .and_then(|v| v.as_str())?;
+
+        let encoded = page_title.replace(' ', "_");
+        let sum_url = format!("https://en.wikipedia.org/api/rest_v1/page/summary/{encoded}");
+        let sum_resp = self.http.get(&sum_url).send().await.ok()?;
+        if !sum_resp.status().is_success() {
+            return None;
+        }
+        let sum: serde_json::Value = sum_resp.json().await.ok()?;
+        let desc = sum
+            .get("extract")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| s.len() > 20)
+            .map(|s| s.chars().take(420).collect::<String>());
+        let img = sum
+            .pointer("/originalimage/source")
+            .or_else(|| sum.pointer("/thumbnail/source"))
+            .and_then(|v| v.as_str())
+            .filter(|s| s.starts_with("http"))
+            .map(|s| s.to_string());
+
+        if desc.is_none() && img.is_none() {
+            return None;
+        }
+        Some((desc, img))
+    }
 }
 
 /// Extracts a rich, dark-UI-friendly vibrant accent color (`#RRGGBB`) from an image file.

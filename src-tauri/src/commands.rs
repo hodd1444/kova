@@ -623,9 +623,17 @@ pub fn set_game_hltb(
 }
 
 #[tauri::command]
-pub async fn check_for_updates(state: State<'_, AppState>) -> AppResult<UpdateCheckResult> {
-    let settings = state.db.get_settings().unwrap_or_default();
-    Ok(updater::check_for_updates(settings.update_repo.as_deref()).await)
+pub async fn check_for_updates() -> AppResult<UpdateCheckResult> {
+    Ok(updater::check_for_updates().await)
+}
+
+#[tauri::command]
+pub async fn download_and_install_update(
+    app: AppHandle,
+    download_url: String,
+    version: String,
+) -> AppResult<()> {
+    updater::download_and_install_update(&app, &download_url, &version).await
 }
 
 #[tauri::command]

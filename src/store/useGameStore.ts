@@ -20,6 +20,7 @@ import type {
   StorageEntry,
   Tag,
   UpdateCheckResult,
+  UpdateDownloadProgress,
   ViewMode,
 } from "@/types";
 
@@ -90,6 +91,7 @@ interface GameStore {
   commandPaletteOpen: boolean;
   shortcutsModalOpen: boolean;
   availableUpdate: UpdateCheckResult | null;
+  updateDownload: UpdateDownloadProgress | null;
   addManualModalOpen: boolean;
   droppedExePath: string | null;
   mergeSourceGameId: string | null;
@@ -165,6 +167,8 @@ interface GameStore {
   setCommandPaletteOpen: (open: boolean) => void;
   setShortcutsModalOpen: (open: boolean) => void;
   setAvailableUpdate: (u: UpdateCheckResult | null) => void;
+  setUpdateDownload: (p: UpdateDownloadProgress | null) => void;
+  startUpdateDownload: (u?: UpdateCheckResult) => Promise<void>;
   setAddManualModalOpen: (open: boolean) => void;
   setDroppedExePath: (path: string | null) => void;
   setMergeSourceGameId: (gameId: string | null) => void;
@@ -216,6 +220,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   commandPaletteOpen: false,
   shortcutsModalOpen: false,
   availableUpdate: null,
+  updateDownload: null,
   addManualModalOpen: false,
   droppedExePath: null,
   mergeSourceGameId: null,
@@ -785,6 +790,30 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setShortcutsModalOpen: (shortcutsModalOpen) => set({ shortcutsModalOpen }),
   setAvailableUpdate: (availableUpdate) => set({ availableUpdate }),
+  setUpdateDownload: (updateDownload) => set({ updateDownload }),
+  startUpdateDownload: async (override) => {
+    const target = override ?? get().availableUpdate;
+    if (!target?.downloadUrl) {
+      get().showToast("No installer download URL available for this release", "error");
+      return;
+    }
+    if (get().updateDownload) return;
+    set({
+      availableUpdate: target,
+      updateDownload: {
+        downloadedBytes: 0,
+        totalBytes: null,
+        percent: 0,
+        phase: "downloading",
+      },
+    });
+    try {
+      await api.downloadAndInstallUpdate(target.downloadUrl, target.latestVersion ?? "latest");
+    } catch (err) {
+      set({ updateDownload: null });
+      get().showToast(`Update download failed: ${String(err)}`, "error");
+    }
+  },
   setAddManualModalOpen: (addManualModalOpen) => set({ addManualModalOpen }),
   setDroppedExePath: (droppedExePath) => set({ droppedExePath }),
   setMergeSourceGameId: (mergeSourceGameId) => set({ mergeSourceGameId }),

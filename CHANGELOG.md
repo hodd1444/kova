@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.1 — Direct Launch, Non-Steam Metadata & In-App Updater
+
+Download **Kova_1.2.1_x64-setup.exe** for Windows x64. Quit Kova from the tray before upgrading (or use Kova's new 1-click in-app updater).
+
+### Fixes & Improvements
+- **Direct Game Executables & UAC Elevation Fix**: Stopped Riot and other launcher providers from storing store client executables (such as `RiotClientServices.exe`) as a game's `.exe`; rescans automatically heal stale entries to the direct game binary (e.g. `VALORANT-Win64-Shipping.exe` / `VALORANT.exe`), and launching elevated games now falls back cleanly to Win32 `ShellExecuteW` instead of failing with `os error 740`.
+- **Non-Steam Artwork & Metadata Fallback**: Added a zero-API-key fallback via **PCGamingWiki** and **Wikipedia** so non-Steam titles (VALORANT, League of Legends, Escape from Tarkov, Battle.net/Riot/Manual games) automatically pull cover art, developer, genres, and descriptions instead of appearing blank.
+- **Official In-App Updater & Topbar Update Pill**: Locked update checks strictly to `hodd1444/kova` (removed custom repository inputs), added a `/releases` fallback when `/releases/latest` is unavailable, added a top-bar update pill that appears only when an update is available or downloading, and implemented 1-click in-app installer download with live progress that launches the installer and cleanly closes Kova.
+
 ## v1.2.0 — Flatter UI & Unified Game Details
 
 Download **Kova_1.2.0_x64-setup.exe** for Windows x64. Quit Kova from the tray before upgrading.

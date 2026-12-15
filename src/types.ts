@@ -431,3 +431,10 @@ export interface GameDetailMeta {
   performance?: GamePerformanceMeta;
   customMediaFolders?: string[];
 }
+
+export interface UpdateDownloadProgress {
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number;
+  phase: "downloading" | "launching" | "error" | string;
+}

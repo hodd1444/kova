@@ -56,6 +56,8 @@ export function SettingsView() {
     isScanning,
     setOnboardingOpen,
     setAvailableUpdate,
+    updateDownload,
+    startUpdateDownload,
     refreshGames,
     deleteGame,
     showToast,
@@ -69,6 +71,8 @@ export function SettingsView() {
       isScanning: s.isScanning,
       setOnboardingOpen: s.setOnboardingOpen,
       setAvailableUpdate: s.setAvailableUpdate,
+      updateDownload: s.updateDownload,
+      startUpdateDownload: s.startUpdateDownload,
       refreshGames: s.refreshGames,
       deleteGame: s.deleteGame,
       showToast: s.showToast,
@@ -868,33 +872,34 @@ export function SettingsView() {
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-[13px] font-semibold text-white flex items-center gap-2">
+                  <h2 className="text-[15px] font-semibold text-white flex items-center gap-2">
                     <ArrowUpCircle className="w-4 h-4 text-[#2DD4BF]" />
                     Updates
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-[#CBD5E1]">
-                      v1.1.0
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-[#CBD5E1]">
+                      v1.2.1
                     </span>
                   </h2>
-                  <p className="text-[11px] text-[#7A8294] mt-0.5">
-                    Checks GitHub Releases quietly in the background for new Kova builds.
+                  <p className="text-[12.5px] text-[#9AA4B6] mt-0.5">
+                    Fetches official releases directly from{" "}
+                    <span className="font-mono text-[#CBD5E1]">hodd1444/kova</span>.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => void handleCheckUpdates()}
                   disabled={checkingUpdate}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] text-white btn-tactile"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#181C26] hover:bg-[#222736] border border-white/[0.09] text-[12.5px] leading-none text-white btn-tactile"
                 >
                   <RefreshCw
-                    className={`w-3 h-3 ${checkingUpdate ? "animate-spin text-[#FF5A36]" : ""}`}
+                    className={`w-3.5 h-3.5 ${checkingUpdate ? "animate-spin text-[#FF5A36]" : ""}`}
                   />
-                  {checkingUpdate ? "Checking..." : "Check Now"}
+                  <span>{checkingUpdate ? "Checking..." : "Check Now"}</span>
                 </button>
               </div>
 
               {updateResult && (
                 <div
-                  className={`p-3 rounded-xl border text-xs space-y-2 ${
+                  className={`p-3.5 rounded-xl border text-[13px] space-y-2 ${
                     updateResult.updateAvailable
                       ? "bg-[#2DD4BF]/10 border-[#2DD4BF]/35 text-[#CCFBF1]"
                       : "bg-black/30 border-white/[0.06] text-[#9BA3B2]"
@@ -905,16 +910,29 @@ export function SettingsView() {
                     {updateResult.updateAvailable && updateResult.downloadUrl && (
                       <button
                         type="button"
-                        onClick={() => void openUrl(updateResult.downloadUrl!)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg btn-ember text-[11px] shrink-0"
+                        disabled={Boolean(updateDownload)}
+                        onClick={() => {
+                          if (/\.(exe|msi)$/i.test(updateResult.downloadUrl!)) {
+                            void startUpdateDownload(updateResult);
+                          } else {
+                            void openUrl(updateResult.downloadUrl!);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg btn-ember text-[12px] leading-none shrink-0 disabled:opacity-60"
                       >
-                        <Download className="w-3 h-3" />
-                        Download v{updateResult.latestVersion}
+                        <Download className="w-3.5 h-3.5" />
+                        <span>
+                          {updateDownload
+                            ? updateDownload.phase === "launching"
+                              ? "Installing..."
+                              : `Downloading ${updateDownload.percent}%`
+                            : `Install v${updateResult.latestVersion}`}
+                        </span>
                       </button>
                     )}
                   </div>
                   {updateResult.releaseNotes && (
-                    <p className="text-[11px] opacity-80 whitespace-pre-line line-clamp-3">
+                    <p className="text-[12px] opacity-85 whitespace-pre-line line-clamp-3">
                       {updateResult.releaseNotes}
                     </p>
                   )}
@@ -927,18 +945,6 @@ export function SettingsView() {
                 checked={draft.checkUpdatesOnStartup}
                 onChange={(v) => setDraft({ ...draft, checkUpdatesOnStartup: v })}
               />
-
-              <div className="space-y-1">
-                <label className="text-[11px] text-[#CBD5E1] font-medium">
-                  GitHub Releases Repository (owner/repo)
-                </label>
-                <input
-                  value={draft.updateRepo ?? "hodd1444/kova"}
-                  onChange={(e) => setDraft({ ...draft, updateRepo: e.target.value })}
-                  placeholder="hodd1444/kova"
-                  className="w-full px-3 py-1.5 rounded-xl bg-black/40 border border-white/[0.1] focus:border-[#FF5A36] text-xs text-white placeholder-[#5C6474] outline-none font-mono"
-                />
-              </div>
             </section>
 
             {/* Give Feedback & Community */}
