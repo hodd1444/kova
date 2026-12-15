@@ -1,3 +1,4 @@
+pub mod ludusavi;
 pub mod mods;
 
 use crate::db::Database;
@@ -170,7 +171,9 @@ pub fn detect_game_paths(game: &Game) -> DetectedPaths {
             for candidate in ["Config", "Saved\\Config", "Settings", "Saves", "SaveData"] {
                 let cp = root.join(candidate);
                 if cp.is_dir() {
-                    if candidate.to_lowercase().contains("save") && !candidate.to_lowercase().contains("config") {
+                    if candidate.to_lowercase().contains("save")
+                        && !candidate.to_lowercase().contains("config")
+                    {
                         add_save(cp);
                     } else {
                         add_cfg(cp);
@@ -188,14 +191,25 @@ pub fn detect_game_paths(game: &Game) -> DetectedPaths {
 
 fn normalize_name(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' })
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-fn is_strong_folder_match(title: &str, compact_title: &str, folder: &str, compact_folder: &str) -> bool {
+fn is_strong_folder_match(
+    title: &str,
+    compact_title: &str,
+    folder: &str,
+    compact_folder: &str,
+) -> bool {
     if folder.len() < 3 || compact_folder.len() < 3 {
         return false;
     }
@@ -205,7 +219,15 @@ fn is_strong_folder_match(title: &str, compact_title: &str, folder: &str, compac
     // Avoid matching generic OS folders like "windows", "steam", "microsoft", "temp"
     if matches!(
         folder,
-        "windows" | "microsoft" | "steam" | "epic" | "temp" | "cache" | "logs" | "games" | "programs"
+        "windows"
+            | "microsoft"
+            | "steam"
+            | "epic"
+            | "temp"
+            | "cache"
+            | "logs"
+            | "games"
+            | "programs"
     ) {
         return false;
     }
@@ -232,7 +254,13 @@ fn has_config_files(dir: &Path) -> bool {
 fn slugify(title: &str) -> String {
     let s: String = title
         .chars()
-        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect();
     let trimmed = s.trim_matches('-');
     if trimmed.is_empty() {
@@ -242,7 +270,9 @@ fn slugify(title: &str) -> String {
     }
 }
 
-/// Creates a compressed `.zip` snapshot of all configured save paths for `game`.
+// Serialize snapshots and restores so retention never prunes a restore in progress.
+static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn create_snapshot(
     db: &Database,
     backup_root: &Path,
@@ -250,6 +280,9 @@ pub fn create_snapshot(
     label: Option<&str>,
     is_auto: bool,
 ) -> AppResult<SaveSnapshot> {
+    let _guard = SAVE_LOCK
+        .lock()
+        .map_err(|e| AppError::Internal(e.to_string()))?;
     let (snap, max_keep) = create_snapshot_unpruned(db, backup_root, game, label, is_auto)?;
     prune_old_snapshots(db, &game.id, max_keep, None);
     Ok(snap)
@@ -263,30 +296,38 @@ fn create_snapshot_core(
     is_auto: bool,
     cfg: &crate::models::SaveConfig,
 ) -> AppResult<SaveSnapshot> {
-    let existing_paths: Vec<PathBuf> = cfg
-        .paths
-        .iter()
-        .map(PathBuf::from)
-        .filter(|p| p.exists())
-        .collect();
+    let existing_paths: Vec<PathBuf> = cfg.paths.iter().map(PathBuf::from).collect();
 
-    if existing_paths.is_empty() {
+    if existing_paths.is_empty() || existing_paths.iter().any(|p| !p.exists()) {
         return Err(AppError::InvalidInput(
-            "No existing save paths configured for this game. Detect or add a save folder first."
-                .into(),
+            "A save path is missing or inaccessible. Check your configured paths.".into(),
         ));
     }
 
     let game_backup_dir = backup_root.join(slugify(&game.title));
     fs::create_dir_all(&game_backup_dir)?;
 
+    for path in &existing_paths {
+        if game_backup_dir
+            .canonicalize()?
+            .starts_with(path.canonicalize()?)
+        {
+            return Err(AppError::InvalidInput(
+                "Choose a backup directory outside your saves".into(),
+            ));
+        }
+    }
     let now_unix = Utc::now().timestamp();
     let stamp = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
-    let short_id = &Uuid::new_v4().to_string()[..6];
+    let short_id = Uuid::new_v4();
     let clean_label = label
         .map(|l| l.trim())
         .filter(|l| !l.is_empty())
-        .unwrap_or(if is_auto { "Auto Backup" } else { "Manual Snapshot" });
+        .unwrap_or(if is_auto {
+            "Auto Backup"
+        } else {
+            "Manual Snapshot"
+        });
 
     let zip_name = format!("{}_{}_{}.zip", stamp, slugify(clean_label), short_id);
     let zip_path = game_backup_dir.join(zip_name);
@@ -312,19 +353,19 @@ fn create_snapshot_core(
             });
 
             if is_dir {
-                for entry in WalkDir::new(root_path).into_iter().filter_map(|e| e.ok()) {
+                for entry in WalkDir::new(root_path) {
+                    let entry = entry.map_err(std::io::Error::from)?;
+                    if entry.path_is_symlink() {
+                        return Err(AppError::InvalidInput(
+                            "Linked saves must be configured separately".into(),
+                        ));
+                    }
                     if !entry.file_type().is_file() {
                         continue;
                     }
-                    let rel = entry
-                        .path()
-                        .strip_prefix(root_path)
-                        .unwrap_or(entry.path());
-                    let archive_name = format!(
-                        "{}/{}",
-                        prefix,
-                        rel.to_string_lossy().replace('\\', "/")
-                    );
+                    let rel = entry.path().strip_prefix(root_path).unwrap_or(entry.path());
+                    let archive_name =
+                        format!("{}/{}", prefix, rel.to_string_lossy().replace('\\', "/"));
                     zip.start_file(archive_name, options)
                         .map_err(|e| AppError::Internal(format!("Zip write error: {e}")))?;
                     let mut f = File::open(entry.path())?;
@@ -384,7 +425,10 @@ fn create_snapshot_core(
         is_pinned: false,
         created_at: now_unix,
     };
-    db.insert_save_snapshot(&snap)?;
+    if let Err(e) = db.insert_save_snapshot(&snap) {
+        let _ = fs::remove_file(zip_path);
+        return Err(e);
+    }
 
     Ok(snap)
 }
@@ -419,14 +463,13 @@ fn prune_old_snapshots(db: &Database, game_id: &str, max_keep: usize, protect_id
     }
 }
 
-/// Restores a snapshot safely: first creates a pre-restore safety backup of current files
-/// (protecting the snapshot being restored from retention pruning), then extracts the archive.
-pub fn restore_snapshot(
+type StagedFiles = Vec<(PathBuf, tempfile::NamedTempFile)>;
+
+fn stage_snapshot(
     db: &Database,
-    backup_root: &Path,
     game: &Game,
     snapshot_id: &str,
-) -> AppResult<SaveSnapshot> {
+) -> AppResult<(SaveSnapshot, crate::models::SaveConfig, StagedFiles)> {
     let snap = db.get_save_snapshot(snapshot_id)?;
     if snap.game_id != game.id {
         return Err(AppError::InvalidInput(
@@ -441,17 +484,7 @@ pub fn restore_snapshot(
         )));
     }
 
-    // 1. Automatic pre-restore safety backup (best-effort; never prune the target snapshot!)
-    let pre_restore_max = create_snapshot_unpruned(
-        db,
-        backup_root,
-        game,
-        Some("Pre-Restore Safety"),
-        true,
-    )
-    .ok()
-    .map(|(_, max_keep)| max_keep);
-
+    let cfg = db.get_save_config(&game.id)?;
     // 2. Read manifest inside archive (supports both kova_manifest.json and legacy gamecenter_manifest.json)
     let file = File::open(zip_path)?;
     let mut archive =
@@ -475,49 +508,225 @@ pub fn restore_snapshot(
         serde_json::from_str(&raw)?
     };
 
-    // 3. Extract each file safely (prevent path traversal)
+    let invalid = || {
+        AppError::InvalidInput(
+            "Invalid archive or changed save paths. Check the configured save locations.".into(),
+        )
+    };
+    let mut seen = HashSet::new();
+    let mut staged = Vec::new();
+    // Read every file through EOF (including CRC checks) before changing any live save.
     for i in 0..archive.len() {
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|e| AppError::Internal(format!("Zip read error: {e}")))?;
-        let name = entry.name().to_string();
-        if name == "kova_manifest.json" || name == "gamecenter_manifest.json" || entry.is_dir() {
+        let mut entry = archive.by_index(i).map_err(|_| invalid())?;
+        let name = entry.name();
+        if matches!(name, "kova_manifest.json" | "gamecenter_manifest.json") || entry.is_dir() {
             continue;
         }
-        let Some((prefix, rel_part)) = name.split_once('/') else {
-            continue;
-        };
-        let Some(root_entry) = manifest.roots.iter().find(|r| r.prefix == prefix) else {
-            continue;
-        };
-
-        // Validate relative path components (guard against zip-slip)
-        let rel_path = Path::new(rel_part);
-        if rel_path
-            .components()
-            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        let (prefix, rel) = name.split_once('/').ok_or_else(invalid)?;
+        let root = manifest
+            .roots
+            .iter()
+            .find(|r| r.prefix == prefix)
+            .ok_or_else(invalid)?;
+        let base = Path::new(&root.original_path);
+        if !base.is_absolute()
+            || !cfg.paths.iter().any(|p| Path::new(p) == base)
+            || rel.is_empty()
+            || rel.contains([':', '\\'])
+            || rel
+                .split('/')
+                .any(|p| p.is_empty() || p.ends_with(['.', ' ']))
+            || Path::new(rel)
+                .components()
+                .any(|p| !matches!(p, Component::Normal(_)))
         {
+            return Err(invalid());
+        }
+        let mut target = base.to_owned();
+        if base.try_exists()? && base.is_dir() != root.is_dir {
+            return Err(invalid());
+        }
+        if root.is_dir {
+            for part in rel.split('/') {
+                target.push(part);
+                if let Ok(meta) = fs::symlink_metadata(&target) {
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::fs::MetadataExt;
+                        if meta.file_attributes() & 0x400 != 0 {
+                            return Err(invalid());
+                        }
+                    }
+                    if meta.is_symlink() {
+                        return Err(invalid());
+                    }
+                }
+            }
+        } else if base.file_name() != Some(std::ffi::OsStr::new(rel)) {
+            return Err(invalid());
+        }
+        if !seen.insert(target.to_string_lossy().to_lowercase()) || target.is_dir() {
+            return Err(invalid());
+        }
+        let mut tmp = tempfile::NamedTempFile::new()?;
+        std::io::copy(&mut entry, &mut tmp)?;
+        tmp.as_file().sync_all()?;
+        staged.push((target, tmp));
+    }
+    if staged.is_empty() {
+        return Err(invalid());
+    }
+    Ok((snap, cfg, staged))
+}
+
+fn same_contents(a: &Path, b: &Path) -> AppResult<bool> {
+    let (mut a, mut b) = (File::open(a)?, File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut left, mut right) = ([0; 8192], [0; 8192]);
+    loop {
+        let n = a.read(&mut left)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        b.read_exact(&mut right[..n])?;
+        if left[..n] != right[..n] {
+            return Ok(false);
+        }
+    }
+}
+
+pub fn preview_snapshot(db: &Database, game: &Game, id: &str) -> AppResult<Vec<String>> {
+    let _guard = SAVE_LOCK
+        .lock()
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let (_, _, staged) = stage_snapshot(db, game, id)?;
+    let mut files = Vec::new();
+    for (target, tmp) in staged {
+        let action = if !target.try_exists()? {
+            "Create"
+        } else if same_contents(&target, tmp.path())? {
+            "Unchanged"
+        } else {
+            "Replace"
+        };
+        files.push(format!("{action} · {}", target.display()));
+    }
+    Ok(files)
+}
+
+pub fn restore_snapshot(
+    db: &Database,
+    backup_root: &Path,
+    game: &Game,
+    snapshot_id: &str,
+) -> AppResult<SaveSnapshot> {
+    let _guard = SAVE_LOCK
+        .lock()
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let (snap, cfg, staged) = stage_snapshot(db, game, snapshot_id)?;
+    let invalid = || AppError::InvalidInput("Invalid destination".into());
+    let mut needs_backup = false;
+    for (target, _) in &staged {
+        needs_backup |= target.try_exists()?;
+    }
+    if needs_backup {
+        create_snapshot_core(
+            db,
+            backup_root,
+            game,
+            Some("Pre-Restore Safety"),
+            true,
+            &cfg,
+        )?;
+    }
+
+    // Prepare replacements on their destination volumes. Keep originals for rollback.
+    let mut ready = Vec::new();
+    for (target, tmp) in staged {
+        if target.try_exists()? && same_contents(&target, tmp.path())? {
             continue;
         }
-
-        let target_path = if root_entry.is_dir {
-            Path::new(&root_entry.original_path).join(rel_path)
+        let parent = target.parent().ok_or_else(invalid)?;
+        fs::create_dir_all(parent)?;
+        let replacement = tempfile::NamedTempFile::new_in(parent)?;
+        fs::copy(tmp.path(), replacement.path())?;
+        replacement.as_file().sync_all()?;
+        let original = if target.try_exists()? {
+            let old = tempfile::NamedTempFile::new_in(parent)?;
+            fs::copy(&target, old.path())?;
+            Some(old)
         } else {
-            PathBuf::from(&root_entry.original_path)
+            None
         };
-
-        if let Some(parent) = target_path.parent() {
-            fs::create_dir_all(parent)?;
+        ready.push((target, replacement, original));
+    }
+    let mut applied: Vec<(PathBuf, Option<tempfile::NamedTempFile>)> = Vec::new();
+    for (target, replacement, original) in ready {
+        if let Err(e) = replacement.persist(&target) {
+            let mut failed = false;
+            for (dest, old) in applied.into_iter().rev() {
+                failed |= match old {
+                    Some(file) => file.persist(dest).is_err(),
+                    None => fs::remove_file(dest).is_err(),
+                };
+            }
+            return Err(AppError::Internal(format!(
+                "Restore failed: {}. Rollback incomplete: {failed}",
+                e.error
+            )));
         }
-        let mut out = File::create(&target_path)?;
-        std::io::copy(&mut entry, &mut out)?;
+        applied.push((target, original));
     }
-
-    if let Some(max_keep) = pre_restore_max {
-        prune_old_snapshots(db, &game.id, max_keep, Some(snapshot_id));
+    if needs_backup {
+        prune_old_snapshots(db, &game.id, cfg.max_snapshots as usize, Some(snapshot_id));
     }
-
     Ok(snap)
+}
+
+pub fn start_scheduler(
+    app: tauri::AppHandle,
+    db: Database,
+    tracker: crate::tracker::TrackerState,
+    data: PathBuf,
+) {
+    use tauri::Emitter;
+    tauri::async_runtime::spawn(async move {
+        // Allow initial game detection to finish before checking due backups.
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        loop {
+            let (db, tracker, data, app) = (db.clone(), tracker.clone(), data.clone(), app.clone());
+            let check = tokio::task::spawn_blocking(move || -> AppResult<()> {
+                let hours = db.get_settings()?.backup_interval_hours;
+                if hours == 0 {
+                    return Ok(());
+                }
+                let root = resolve_backup_root(&db, &data);
+                for id in db.due_backups(Utc::now().timestamp() - i64::from(hours) * 3600)? {
+                    if tracker.is_game_running(&id) {
+                        continue;
+                    }
+                    let Ok(game) = db.get_game(&id) else { continue };
+                    match create_snapshot(&db, &root, &game, Some("Scheduled Backup"), true) {
+                        Ok(snap) => {
+                            let _ = app.emit("saves:snapshot-created", snap);
+                        }
+                        Err(e) => {
+                            tracing::warn!("Scheduled backup failed: {e}");
+                            let _ = app.emit("saves:backup-error", format!("{} · {e}", game.title));
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .await;
+            if !matches!(check, Ok(Ok(()))) {
+                tracing::warn!("Backup scheduler error: {check:?}");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(900)).await;
+        }
+    });
 }
 
 #[cfg(test)]
@@ -536,6 +745,7 @@ mod tests {
 
         let game = db
             .add_manual_game(&ManualGameInput {
+                emulated: false,
                 title: "Test RPG".into(),
                 executable_path: "C:\\Games\\TestRPG\\rpg.exe".into(),
                 launch_args: None,
@@ -555,9 +765,11 @@ mod tests {
         })
         .unwrap();
 
+        assert_eq!(db.due_backups(0).unwrap(), vec![game.id.clone()]);
         let snap = create_snapshot(&db, &backup_dir, &game, Some("Before Boss"), false).unwrap();
         assert!(Path::new(&snap.file_path).exists());
         assert!(snap.size_bytes > 0);
+        assert!(db.due_backups(0).unwrap().is_empty());
 
         // Mutate save file on disk
         fs::write(save_dir.join("slot1.sav"), b"corrupted").unwrap();
@@ -566,6 +778,20 @@ mod tests {
             "corrupted"
         );
 
+        assert!(preview_snapshot(&db, &game, &snap.id).unwrap()[0].starts_with("Replace"));
+        let blocked = tmp.join("blocked");
+        fs::write(&blocked, b"file").unwrap();
+        assert!(restore_snapshot(&db, &blocked, &game, &snap.id).is_err());
+        assert_eq!(fs::read(save_dir.join("slot1.sav")).unwrap(), b"corrupted");
+        let mut cfg = db.get_save_config(&game.id).unwrap();
+        cfg.paths.push(tmp.join("missing").display().to_string());
+        db.upsert_save_config(&cfg).unwrap();
+        assert!(create_snapshot(&db, &backup_dir, &game, None, false).is_err());
+        cfg.paths.remove(0);
+        db.upsert_save_config(&cfg).unwrap();
+        assert!(restore_snapshot(&db, &backup_dir, &game, &snap.id).is_err());
+        cfg.paths = vec![save_dir.display().to_string()];
+        db.upsert_save_config(&cfg).unwrap();
         // Restore original snapshot -> should restore content AND create pre-restore safety backup
         restore_snapshot(&db, &backup_dir, &game, &snap.id).unwrap();
         assert_eq!(
@@ -577,6 +803,13 @@ mod tests {
         assert_eq!(all_snaps.len(), 2);
         assert!(all_snaps.iter().any(|s| s.label == "Pre-Restore Safety"));
 
+        assert!(preview_snapshot(&db, &game, &snap.id).unwrap()[0].starts_with("Unchanged"));
+        fs::write(&snap.file_path, b"damaged archive").unwrap();
+        assert!(restore_snapshot(&db, &backup_dir, &game, &snap.id).is_err());
+        assert_eq!(
+            fs::read(save_dir.join("slot1.sav")).unwrap(),
+            b"level=50;gold=9999"
+        );
         let _ = fs::remove_dir_all(&tmp);
     }
 }

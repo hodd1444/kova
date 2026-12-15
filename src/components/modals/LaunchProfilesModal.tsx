@@ -20,6 +20,8 @@ export function LaunchProfilesModal() {
   const [name, setName] = useState("");
   const [exeOverride, setExeOverride] = useState("");
   const [launchArgs, setLaunchArgs] = useState("");
+  const [delay, setDelay] = useState(0);
+  const [workingDir, setWorkingDir] = useState("");
   const [highPerf, setHighPerf] = useState(false);
   const [preApps, setPreApps] = useState<string[]>([]);
   const [closeCompanions, setCloseCompanions] = useState(false);
@@ -43,6 +45,8 @@ export function LaunchProfilesModal() {
     setName("");
     setExeOverride("");
     setLaunchArgs("");
+    setDelay(0);
+    setWorkingDir("");
     setHighPerf(false);
     setPreApps([]);
     setCloseCompanions(false);
@@ -54,6 +58,8 @@ export function LaunchProfilesModal() {
     setName(p.name);
     setExeOverride(p.executableOverride ?? "");
     setLaunchArgs(p.launchArgs ?? "");
+    setDelay(p.delaySeconds);
+    setWorkingDir(p.workingDir ?? "");
     setHighPerf(p.highPerformancePower);
     setPreApps(p.preLaunchApps);
     setCloseCompanions(p.closeCompanionOnExit);
@@ -82,7 +88,8 @@ export function LaunchProfilesModal() {
         sourceId: null,
         executableOverride: exeOverride.trim() || null,
         launchArgs: launchArgs.trim() || null,
-        workingDir: null,
+        workingDir: workingDir.trim() || null,
+        delaySeconds: delay,
         highPerformancePower: highPerf,
         preLaunchApps: preApps,
         closeCompanionOnExit: closeCompanions,
@@ -248,6 +255,13 @@ export function LaunchProfilesModal() {
               />
             </div>
 
+            <input value={workingDir} onChange={e => setWorkingDir(e.target.value)}
+              placeholder="Working directory (optional)" className="w-full px-3 py-2 rounded-xl bg-black/40 text-white"/>
+            <label className="flex items-center justify-between text-[#CBD5E1]">
+              Wait after starting companions (seconds)
+              <input type="number" min={0} max={60} value={delay} className="bg-black/40 p-2 rounded-lg"
+                onChange={e => setDelay(Math.min(60, Math.max(0, Math.floor(Number(e.target.value)))))} />
+            </label>
             {/* Pre-Launch Automation */}
             <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.07] space-y-3">
               <div className="font-medium text-white flex items-center gap-1.5">
@@ -281,12 +295,17 @@ export function LaunchProfilesModal() {
                     Add App
                   </button>
                 </div>
-                {preApps.map((appPath) => (
+                {preApps.map((appPath, index) => (
                   <div
                     key={appPath}
                     className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-black/35 font-mono text-[11px] text-[#CBD5E1]"
                   >
-                    <span className="truncate">{appPath}</span>
+                    <span className="truncate flex-1">{appPath}</span>
+                    {index > 0 && <button type="button" title="Move up" onClick={() => {
+                      const next = [...preApps];
+                      [next[index-1],next[index]] = [next[index],next[index-1]];
+                      setPreApps(next);
+                    }}>↑</button>}
                     <button
                       type="button"
                       onClick={() => setPreApps((prev) => prev.filter((x) => x !== appPath))}

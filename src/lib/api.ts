@@ -63,6 +63,8 @@ export const api = {
   setPrimarySource: (gameId: string, sourceId: string) =>
     invoke<Game>("set_primary_source", { gameId, sourceId }),
 
+  getStoreExtras: (gameId: string) =>
+    invoke<{publisher:string|null; releaseDate:string|null; screenshots:string[]} | null>("get_store_extras", {gameId}),
   fetchGameMedia: (gameId: string, force = false) =>
     invoke<Game>("fetch_game_media", { gameId, force }),
 
@@ -125,6 +127,7 @@ export const api = {
   deleteLaunchProfile: (profileId: string) =>
     invoke<void>("delete_launch_profile", { profileId }),
 
+  ludusaviPreview: (gameId: string, path: string) => invoke<string[]>("ludusavi_preview", {gameId, path}),
   detectGameSavePaths: (gameId: string) =>
     invoke<DetectedPaths>("detect_game_save_paths", { gameId }),
   getSaveConfig: (gameId: string) => invoke<SaveConfig>("get_save_config", { gameId }),
@@ -133,6 +136,8 @@ export const api = {
     invoke<SaveSnapshot[]>("list_save_snapshots", { gameId: gameId ?? null }),
   createSaveSnapshot: (gameId: string, label?: string) =>
     invoke<SaveSnapshot>("create_save_snapshot", { gameId, label: label ?? null }),
+  previewSnapshot: (gameId: string, snapshotId: string) =>
+    invoke<string[]>("preview_snapshot", { gameId, snapshotId }),
   restoreSaveSnapshot: (gameId: string, snapshotId: string) =>
     invoke<SaveSnapshot>("restore_save_snapshot", { gameId, snapshotId }),
   togglePinSnapshot: (snapshotId: string) =>
@@ -245,6 +250,7 @@ export const PROVIDERS = [
   { id: "steam", label: "Steam", short: "STM", color: "#66C0F4" },
   { id: "epic", label: "Epic", short: "EPC", color: "#E2E8F0" },
   { id: "xbox", label: "Xbox", short: "XBX", color: "#107C10" },
+  { id: "gog", label: "GOG Galaxy", short: "GOG", color: "#C084FC" },
   { id: "battlenet", label: "Battle.net", short: "BNET", color: "#00AEFF" },
   { id: "ubisoft", label: "Ubisoft", short: "UBI", color: "#6366F1" },
   { id: "ea", label: "EA App", short: "EA", color: "#FF4747" },

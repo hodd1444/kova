@@ -26,6 +26,8 @@
 
 # Local runtime data & SQLite databases
 .kova_data/
+KovaData/
+fortnite-stats.json
 .gamecenter_data/
 *.db
 *.db-wal

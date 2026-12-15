@@ -28,6 +28,8 @@ export function AnalyticsView() {
       deleteSession: s.deleteSession,
     }))
   );
+  const games = useGameStore(s => s.games).filter(g => g.category === "game");
+  const [year, setYear] = useState(new Date().getFullYear());
   const [chartWindow, setChartWindow] = useState<14 | 30>(14);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
 
@@ -58,6 +60,14 @@ export function AnalyticsView() {
     );
   }
 
+  const daily = analytics.dailyActivity;
+  const sum = (days: typeof daily) => days.reduce((n, d) => n + d.seconds, 0);
+  const yearly = daily.filter(d => d.date.startsWith(String(year)));
+  const backlog = games.filter(g => g.status === "backlog" && g.hltbMainHours);
+  const genres = new Map<string, number>();
+  for (const g of games) for (const genre of g.genres) {
+    if (g.totalSeconds) genres.set(genre, (genres.get(genre) ?? 0) + g.totalSeconds);
+  }
   const barSlice = analytics.dailyActivity.slice(-chartWindow);
   const maxBarSec = Math.max(1800, ...barSlice.map((d) => d.seconds));
   const maxTopSec = Math.max(1, ...analytics.topGames.map((g) => g.totalSeconds));
@@ -211,6 +221,23 @@ export function AnalyticsView() {
         </div>
       </div>
 
+      <section className="glass-panel rounded-2xl p-5 space-y-3 text-xs text-[#b8c2d4]">
+        <h3 className="text-sm text-white font-semibold">Library insights</h3>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {[7,30].map(n => <div key={n}>Last {n} days · {formatPlaytime(sum(daily.slice(-n)), true)} vs {formatPlaytime(sum(daily.slice(-2*n,-n)), true)} previously</div>)}
+          <div>Average session · {formatDurationDetailed(Math.round(analytics.totalTrackedSeconds / Math.max(1, analytics.totalSessions)))}</div>
+          <div>Completed · {Math.round(100 * games.filter(g => g.status === "completed").length / Math.max(1,games.length))}% of library</div>
+          <div>Estimated backlog · {Math.round(backlog.reduce((n,g) => n + (g.hltbMainHours ?? 0),0))}h across {backlog.length} games with estimates</div>
+          <div>Top genres · {[...genres].sort((a,b) => b[1]-a[1]).slice(0,3).map(([g]) => g).join(", ") || "No genre data"}</div>
+        </div>
+        <div className="border-t border-white/10 pt-3 flex items-center gap-3 flex-wrap">
+          <strong className="text-[#2dd4bf]">Kova Wrapped</strong>
+          <select aria-label="Year" className="bg-[#151922] px-2 py-1 rounded" value={year} onChange={e => setYear(Number(e.target.value))}>
+            {[new Date().getFullYear(),new Date().getFullYear()-1].map(y => <option key={y}>{y}</option>)}
+          </select>
+          {formatPlaytime(sum(yearly), true)} · {yearly.filter(d => d.seconds).length} active days · {yearly.reduce((n,d) => n+d.sessionCount,0)} sessions · {games.flatMap(g => g.journal.completions).filter(d => d.startsWith(String(year))).length} logged completions
+        </div>
+      </section>
       {/* 20-Week Activity Heatmap */}
       <div className="p-5 rounded-2xl glass-panel space-y-3">
         <div className="flex items-center justify-between">
@@ -231,7 +258,7 @@ export function AnalyticsView() {
           </div>
         </div>
         <div className="grid grid-flow-col grid-rows-7 gap-1.5 overflow-x-auto pb-1">
-          {analytics.dailyActivity.map((cell) => {
+          {analytics.dailyActivity.slice(-140).map((cell) => {
             const op =
               cell.seconds === 0
                 ? 0

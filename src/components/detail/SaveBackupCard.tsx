@@ -26,6 +26,8 @@ export function SaveBackupCard({ game, accent: _accent }: { game: Game; accent: 
   const [detecting, setDetecting] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [importPaths, setImportPaths] = useState<string[]>([]);
+  const [preview, setPreview] = useState<string[]>([]);
   const [confirmRestore, setConfirmRestore] = useState<SaveSnapshot | null>(null);
   const [showManagePaths, setShowManagePaths] = useState(false);
 
@@ -137,7 +139,7 @@ export function SaveBackupCard({ game, accent: _accent }: { game: Game; accent: 
     setBackingUp(true);
     try {
       const snap = await api.createSaveSnapshot(game.id, "Manual Snapshot");
-      setSnapshots((prev) => [snap, ...prev]);
+      setSnapshots(await api.listSaveSnapshots(game.id));
       showToast(`Saved snapshot (${formatBytes(snap.sizeBytes)})`, "success");
     } catch (err) {
       showToast(String(err), "error");
@@ -156,7 +158,7 @@ export function SaveBackupCard({ game, accent: _accent }: { game: Game; accent: 
       await api.restoreSaveSnapshot(game.id, snap.id);
       const refreshed = await api.listSaveSnapshots(game.id);
       setSnapshots(refreshed);
-      showToast("Save restored (pre-restore safety backup created)", "success");
+      showToast("Save restored successfully", "success");
     } catch (err) {
       showToast(`Restore failed: ${String(err)}`, "error");
     } finally {
@@ -210,6 +212,16 @@ export function SaveBackupCard({ game, accent: _accent }: { game: Game; accent: 
               <Search className={`w-3 h-3 ${detecting ? "animate-spin" : ""}`} />
               Auto-Detect
             </button>
+            <button disabled={!config} title="Open a Ludusavi backup --preview --api JSON report" className="text-[#2dd4bf]"
+              onClick={async () => {
+                const file = await openDialog({multiple:false, filters:[{name:"Ludusavi preview", extensions:["json"]}]});
+                if (typeof file !== "string") return;
+                try {
+                  const paths = await api.ludusaviPreview(game.id, file);
+                  setImportPaths(paths);
+                  if (!paths.length) showToast("No matching local save files", "info");
+                } catch (e) { showToast(String(e), "error"); }
+              }}>Ludusavi</button>
             <button
               onClick={() => void handleAddFolder()}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.07] text-[#CBD5E1]"
@@ -240,6 +252,20 @@ export function SaveBackupCard({ game, accent: _accent }: { game: Game; accent: 
           )}
         </div>
 
+        {config && importPaths.length > 0 && <div className="space-y-2 bg-white/5 rounded-xl p-3 text-xs text-[#b8c2d4]">
+          <p>Review files to include in future backups</p>
+          <ul className="max-h-28 overflow-auto break-all">{importPaths.map(p => <li key={p}>{p}</li>)}</ul>
+          <button className="text-[#2dd4bf] mr-4" onClick={async () => {
+            try {
+              const normalize = (p:string) => p.replaceAll("/", "\\").toLowerCase().replace(/\\+$/, "");
+              const extra = importPaths.filter(p => !config.paths.some(root => normalize(p) === normalize(root) || normalize(p).startsWith(normalize(root)+"\\")));
+              setConfig(await api.saveSaveConfig({...config, paths:[...config.paths,...extra]}));
+              setImportPaths([]);
+              showToast(`Added ${extra.length} files`, "success");
+            } catch (e) { showToast(String(e), "error"); }
+          }}>Add files</button>
+          <button onClick={() => setImportPaths([])}>Cancel</button>
+        </div>}
         {/* Configured Save Folders */}
         {showManagePaths && config && config.paths.length > 0 && (
           <div className="space-y-1.5 pt-1">
@@ -274,7 +300,13 @@ export function SaveBackupCard({ game, accent: _accent }: { game: Game; accent: 
               Restore &ldquo;{confirmRestore.label}&rdquo; ({formatRelativeTime(confirmRestore.createdAt)})?
             </div>
             <p className="text-[11px] text-amber-200/75">
-              A safety backup of your current save files will be created automatically before restoring.
+              Verified {preview.length} files. Files absent from this snapshot will be kept.
+            </p>
+            <ul className="max-h-32 overflow-auto text-[11px] break-all">
+              {preview.map(path => <li key={path}>{path}</li>)}
+            </ul>
+            <p className="text-[11px] text-amber-200/75">
+              Kova will back up existing saves before overwriting them. If the backup fails, the restore stops.
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -324,10 +356,18 @@ export function SaveBackupCard({ game, accent: _accent }: { game: Game; accent: 
                     <Pin className="w-3 h-3" />
                   </button>
                   <button
-                    onClick={() => setConfirmRestore(s)}
-                    disabled={restoringId === s.id}
+                    onClick={async () => {
+                      setRestoringId(s.id);
+                      setConfirmRestore(null);
+                      try {
+                        setPreview(await api.previewSnapshot(game.id, s.id));
+                        setConfirmRestore(s);
+                      } catch (e) { showToast(String(e), "error"); }
+                      finally { setRestoringId(null); }
+                    }}
+                    disabled={!!restoringId}
                     className="p-1 rounded text-sky-400 hover:bg-sky-500/15"
-                    title="Restore snapshot"
+                    title="Verify and preview restore"
                   >
                     <RotateCcw className={`w-3.5 h-3.5 ${restoringId === s.id ? "animate-spin" : ""}`} />
                   </button>

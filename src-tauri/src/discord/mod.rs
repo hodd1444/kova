@@ -3,6 +3,8 @@
 //! automatic fast reconnect when Discord launches), direct Discord CDN asset URLs (immune
 //! to Discord desktop's stale asset-name cache), and automatic Steam CDN game artwork.
 
+mod stats;
+
 use crate::models::{AppSettings, DiscordRpcStatus};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -27,11 +29,8 @@ const OP_FRAME: u32 = 1;
 const OP_CLOSE: u32 = 2;
 const MAX_FRAME_BYTES: usize = 65_536;
 const RETRY_INTERVAL_SECS: u64 = 5;
-/// Quick follow-up re-assertion right after a game launches so Kova's Rich Presence stays on top
-/// after Discord's built-in game detector or the game's own RPC finishes initializing.
+// Refresh after startup and periodically for reconnects. Discord controls activity priority.
 const INITIAL_REASSERT_SECS: u64 = 6;
-/// Periodic keep-alive refresh while actively playing (respects Discord's 15s IPC rate limit,
-/// keeps Kova's presence from being overridden by other games, and detects Discord restarts).
 const ACTIVE_REFRESH_SECS: u64 = 15;
 
 #[derive(Debug, Clone)]
@@ -40,6 +39,9 @@ pub struct PresenceGame {
     pub provider: Option<String>,
     pub started_at: i64,
     pub total_seconds: i64,
+    pub session_number: i64,
+    pub best_minutes: i64,
+    pub game_stats: Option<String>,
     pub steam_appid: Option<String>,
     pub is_paused_idle: bool,
 }
@@ -49,6 +51,9 @@ struct RpcConfig {
     enabled: bool,
     show_idle: bool,
     show_playtime: bool,
+    show_sessions: bool,
+    game_stats: bool,
+    steam_id: Option<String>,
 }
 
 impl From<&AppSettings> for RpcConfig {
@@ -56,6 +61,9 @@ impl From<&AppSettings> for RpcConfig {
         Self {
             enabled: s.discord_rpc_enabled,
             show_idle: s.discord_rpc_show_idle,
+            show_sessions: s.discord_rpc_show_sessions,
+            game_stats: s.discord_rpc_game_stats,
+            steam_id: s.steam_id.clone(),
             show_playtime: s.discord_rpc_show_playtime,
         }
     }
@@ -64,9 +72,10 @@ impl From<&AppSettings> for RpcConfig {
 enum RpcCommand {
     UpdateSettings(RpcConfig),
     SetPlaying(PresenceGame),
+    Stats(i64, String, Option<String>, Option<String>),
     SetIdle { library_count: usize },
     UpdateLibraryCount(usize),
-    Reconnect,
+    Reconnect(tokio::sync::oneshot::Sender<DiscordRpcStatus>),
     Shutdown,
 }
 
@@ -108,11 +117,41 @@ impl DiscordRpcManager {
     }
 
     pub fn sync_settings(&self, settings: &AppSettings) {
-        let _ = self.tx.send(RpcCommand::UpdateSettings(RpcConfig::from(settings)));
+        let _ = self
+            .tx
+            .send(RpcCommand::UpdateSettings(RpcConfig::from(settings)));
     }
 
     pub fn set_playing(&self, game: PresenceGame) {
         let _ = self.tx.send(RpcCommand::SetPlaying(game));
+    }
+
+    pub fn refresh_stats(
+        &self,
+        game: &PresenceGame,
+        db: &crate::db::Database,
+        data: &std::path::Path,
+    ) {
+        let Ok(cfg) = db.get_settings() else { return };
+        if !cfg.discord_rpc_enabled || !cfg.discord_rpc_game_stats {
+            return;
+        }
+        let (game, data, tx) = (game.clone(), data.to_owned(), self.tx.clone());
+        tauri::async_runtime::spawn(async move {
+            let value = stats::lookup(
+                &game.title,
+                game.steam_appid.as_deref(),
+                cfg.steam_id.as_deref(),
+                &data,
+            )
+            .await;
+            let _ = tx.send(RpcCommand::Stats(
+                game.started_at,
+                game.title,
+                cfg.steam_id,
+                value,
+            ));
+        });
     }
 
     pub fn set_idle(&self, library_count: usize) {
@@ -123,8 +162,16 @@ impl DiscordRpcManager {
         let _ = self.tx.send(RpcCommand::UpdateLibraryCount(library_count));
     }
 
-    pub fn reconnect(&self) {
-        let _ = self.tx.send(RpcCommand::Reconnect);
+    pub async fn reconnect(&self) -> crate::error::AppResult<DiscordRpcStatus> {
+        use crate::error::AppError;
+        let (reply, result) = tokio::sync::oneshot::channel();
+        self.tx
+            .send(RpcCommand::Reconnect(reply))
+            .map_err(|_| AppError::Internal("Discord worker is unavailable".into()))?;
+        tokio::time::timeout(Duration::from_secs(5), result)
+            .await
+            .map_err(|_| AppError::Internal("Discord did not respond within 5 seconds".into()))?
+            .map_err(|_| AppError::Internal("Discord worker disconnected".into()))
     }
 
     pub fn shutdown(&self) {
@@ -189,8 +236,6 @@ fn worker_loop(
                 Ok(cmd) => Some(cmd),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     pending_initial_reassert = false;
-                    // Re-assert active game presence (prevents other games / Discord's built-in
-                    // game detector from overriding Kova's status, and recovers if Discord restarted)
                     needs_retry =
                         apply_presence(&cfg, &current_game, library_count, &mut pipe, &status);
                     continue;
@@ -214,6 +259,11 @@ fn worker_loop(
                 break;
             }
             RpcCommand::UpdateSettings(new_cfg) => {
+                if !new_cfg.enabled || !new_cfg.game_stats || new_cfg.steam_id != cfg.steam_id {
+                    if let Some(g) = &mut current_game {
+                        g.game_stats = None;
+                    }
+                }
                 cfg = new_cfg;
                 if !cfg.enabled {
                     pending_initial_reassert = false;
@@ -225,7 +275,21 @@ fn worker_loop(
                 needs_retry =
                     apply_presence(&cfg, &current_game, library_count, &mut pipe, &status);
             }
-            RpcCommand::SetPlaying(game) => {
+            RpcCommand::Stats(start, title, user, stats) => {
+                if cfg.enabled && cfg.game_stats && cfg.steam_id == user {
+                    if let Some(g) = &mut current_game {
+                        if g.started_at == start && g.title == title {
+                            g.game_stats = stats;
+                        }
+                    }
+                }
+            }
+            RpcCommand::SetPlaying(mut game) => {
+                if let Some(prev) = &current_game {
+                    if prev.title == game.title && prev.started_at == game.started_at {
+                        game.game_stats = prev.game_stats.clone();
+                    }
+                }
                 current_game = Some(game);
                 pending_initial_reassert = true;
                 needs_retry =
@@ -244,22 +308,20 @@ fn worker_loop(
                 if count != library_count {
                     library_count = count;
                     if current_game.is_none() && cfg.enabled && cfg.show_idle {
-                        needs_retry = apply_presence(
-                            &cfg,
-                            &current_game,
-                            library_count,
-                            &mut pipe,
-                            &status,
-                        );
+                        needs_retry =
+                            apply_presence(&cfg, &current_game, library_count, &mut pipe, &status);
                     }
                 }
             }
-            RpcCommand::Reconnect => {
+            RpcCommand::Reconnect(reply) => {
                 if let Some(mut p) = pipe.take() {
                     let _ = p.close();
                 }
                 needs_retry =
                     apply_presence(&cfg, &current_game, library_count, &mut pipe, &status);
+                if let Ok(current) = status.lock() {
+                    let _ = reply.send(current.clone());
+                }
             }
         }
     }
@@ -328,51 +390,48 @@ fn apply_presence(
     let payload = build_activity_payload(cfg, current_game.as_ref(), library_count);
 
     if let Some(p) = pipe.as_mut() {
-        match p.send_frame(OP_FRAME, &payload) {
-            Ok(_) => {
-                if let Ok((op, reply)) = p.read_frame() {
-                    if op == OP_CLOSE || reply.get("evt").and_then(|v| v.as_str()) == Some("ERROR") {
-                        *pipe = None;
-                        set_status(
-                            status,
-                            "error",
-                            "Discord rejected presence update — will retry".into(),
-                            None,
-                        );
-                        return true;
-                    }
-                }
+        let reply = p
+            .send_frame(OP_FRAME, &payload)
+            .and_then(|_| p.read_frame());
+        match reply {
+            Ok((OP_FRAME, ack)) if ack["nonce"] == payload["nonce"] && ack["evt"] != "ERROR" => {
                 let (detail, active) = match current_game {
                     Some(g) if g.is_paused_idle => (
                         format!("Showing {} (Paused AFK)", g.title),
                         Some(g.title.clone()),
                     ),
-                    Some(g) => (format!("Broadcasting: {}", g.title), Some(g.title.clone())),
-                    None => (format!("Showing idle library ({library_count} games)"), None),
+                    Some(g) => (
+                        format!(
+                            "Discord accepted “{}” · {}",
+                            payload["args"]["activity"]["details"]
+                                .as_str()
+                                .unwrap_or(&g.title),
+                            payload["args"]["activity"]["state"]
+                                .as_str()
+                                .unwrap_or_default()
+                        ),
+                        Some(g.title.clone()),
+                    ),
+                    None => (
+                        format!("Showing idle library ({library_count} games)"),
+                        None,
+                    ),
                 };
                 set_status(status, "connected", detail, active);
                 return false;
             }
-            Err(_) => {
-                // Pipe dropped (Discord restarted) — close and retry once immediately
+            Ok(_) => {
                 *pipe = None;
-                if let Ok(mut retry_pipe) = IpcPipe::connect_and_handshake(DISCORD_CLIENT_ID) {
-                    if retry_pipe.send_frame(OP_FRAME, &payload).is_ok() {
-                        let _ = retry_pipe.read_frame();
-                        *pipe = Some(retry_pipe);
-                        let active = current_game.as_ref().map(|g| g.title.clone());
-                        set_status(
-                            status,
-                            "connected",
-                            active
-                                .as_deref()
-                                .map(|t| format!("Broadcasting: {t}"))
-                                .unwrap_or_else(|| "Connected to Discord".into()),
-                            active,
-                        );
-                        return false;
-                    }
-                }
+                set_status(
+                    status,
+                    "error",
+                    "Discord did not accept the activity. Retrying…".into(),
+                    None,
+                );
+                return true;
+            }
+            Err(_) => {
+                *pipe = None;
                 set_status(
                     status,
                     "not_running",
@@ -408,6 +467,8 @@ pub fn format_provider_label(provider: Option<&str>) -> &'static str {
         Some("battlenet") => "Battle.net",
         Some("ubisoft") => "Ubisoft",
         Some("ea") => "EA App",
+        Some("gog") => "GOG",
+        Some("rom") => "Emulator",
         Some("riot") => "Riot",
         _ => "PC",
     }
@@ -435,7 +496,7 @@ fn build_activity_payload(
     let activity = match game {
         Some(g) => {
             let launcher = format_provider_label(g.provider.as_deref());
-            let state_text = if g.is_paused_idle {
+            let mut state_text = if g.is_paused_idle {
                 format!("Paused (AFK) · via {launcher}")
             } else if cfg.show_playtime {
                 match format_hours_compact(g.total_seconds) {
@@ -446,6 +507,17 @@ fn build_activity_payload(
                 format!("via {launcher}")
             };
 
+            if cfg.game_stats && !g.is_paused_idle {
+                if let Some(stats) = &g.game_stats {
+                    state_text.push_str(&format!(" · {stats}"));
+                }
+            }
+            if cfg.show_sessions && !g.is_paused_idle && g.session_number > 0 {
+                state_text.push_str(&format!(" · Session #{}", g.session_number));
+                if g.best_minutes > 0 {
+                    state_text.push_str(&format!(" · Best {}m", g.best_minutes));
+                }
+            }
             let large_image = g
                 .steam_appid
                 .as_deref()
@@ -463,11 +535,16 @@ fn build_activity_payload(
                 (ASSET_KOVA_PLAYING, "Playing via Kova")
             };
 
-            let details_str = clamp_discord_text(&format!("Playing {}", g.title));
+            let details_str = clamp_discord_text(&format!(
+                "{} with Kova",
+                g.title.chars().take(118).collect::<String>()
+            ));
             let state_clamped = clamp_discord_text(&state_text);
             let large_text = clamp_discord_text(&g.title);
 
             let mut obj = json!({
+                "type": 0,
+                "status_display_type": 2,
                 "details": details_str,
                 "state": state_clamped,
                 "assets": {
@@ -660,6 +737,9 @@ mod tests {
         let cfg = RpcConfig {
             enabled: true,
             show_idle: false,
+            show_sessions: false,
+            game_stats: false,
+            steam_id: None,
             show_playtime: true,
         };
         let game = PresenceGame {
@@ -667,13 +747,29 @@ mod tests {
             provider: Some("steam".into()),
             started_at: 1_700_000_000,
             total_seconds: 18_000,
+            session_number: 4,
+            best_minutes: 42,
+            game_stats: None,
             steam_appid: Some("1145350".into()),
             is_paused_idle: false,
         };
         let frame = build_activity_payload(&cfg, Some(&game), 42);
         let act = &frame["args"]["activity"];
-        assert_eq!(act["details"], "Playing Hades II");
+        assert_eq!(act["details"], "Hades II with Kova");
         assert_eq!(act["state"], "via Steam · 5.0h total");
+        let stats = build_activity_payload(
+            &RpcConfig {
+                show_sessions: true,
+                show_playtime: false,
+                ..cfg.clone()
+            },
+            Some(&game),
+            42,
+        );
+        assert_eq!(
+            stats["args"]["activity"]["state"],
+            "via Steam · Session #4 · Best 42m"
+        );
         assert!(act["assets"]["large_image"]
             .as_str()
             .unwrap()
@@ -687,6 +783,9 @@ mod tests {
         let cfg = RpcConfig {
             enabled: true,
             show_idle: true,
+            show_sessions: false,
+            game_stats: false,
+            steam_id: None,
             show_playtime: true,
         };
         let game = PresenceGame {
@@ -694,6 +793,9 @@ mod tests {
             provider: Some("steam".into()),
             started_at: 1_700_000_000,
             total_seconds: 360_000,
+            session_number: 4,
+            best_minutes: 42,
+            game_stats: None,
             steam_appid: None,
             is_paused_idle: true,
         };
@@ -706,10 +808,40 @@ mod tests {
     }
 
     #[test]
+    fn fortnite_status_respects_privacy() {
+        let mut cfg = RpcConfig::from(&AppSettings::default());
+        let game = PresenceGame {
+            title: "Fortnite".into(),
+            provider: Some("epic".into()),
+            started_at: 100,
+            total_seconds: 0,
+            session_number: 4,
+            best_minutes: 42,
+            game_stats: Some("7 wins".into()),
+            steam_appid: None,
+            is_paused_idle: false,
+        };
+        let payload = build_activity_payload(&cfg, Some(&game), 0);
+        let activity = &payload["args"]["activity"];
+        assert_eq!(activity["details"], "Fortnite with Kova");
+        assert_eq!(activity["status_display_type"], 2);
+        assert_eq!(activity["state"], "via Epic Games");
+        cfg.game_stats = true;
+        let payload = build_activity_payload(&cfg, Some(&game), 0);
+        assert_eq!(
+            payload["args"]["activity"]["state"],
+            "via Epic Games · 7 wins"
+        );
+    }
+
+    #[test]
     fn test_build_idle_payload() {
         let cfg = RpcConfig {
             enabled: true,
             show_idle: true,
+            show_sessions: false,
+            game_stats: false,
+            steam_id: None,
             show_playtime: true,
         };
         let frame = build_activity_payload(&cfg, None, 25);

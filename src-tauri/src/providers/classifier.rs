@@ -1,10 +1,10 @@
-/// Classification & non-game service filtering for discovered launcher entries.
-///
-/// Prevents background services, redistributables, launchers, and anti-cheat tools
-/// (e.g. "Ubisoft Connect Services", "Epic Online Services", "EA AntiCheat") from
-/// appearing as games, and automatically classifies desktop software/utilities
-/// (e.g. "Wallpaper Engine", "Lossless Scaling") so they are excluded from active
-/// playtime tracking by default.
+//! Classification & non-game service filtering for discovered launcher entries.
+//!
+//! Prevents background services, redistributables, launchers, and anti-cheat tools
+//! (e.g. "Ubisoft Connect Services", "Epic Online Services", "EA AntiCheat") from
+//! appearing as games, and automatically classifies desktop software/utilities
+//! (e.g. "Wallpaper Engine", "Lossless Scaling") so they are excluded from active
+//! playtime tracking by default.
 
 const IGNORED_TITLE_SUBSTRINGS: &[&str] = &[
     "ubisoft connect",

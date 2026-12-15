@@ -124,7 +124,7 @@ fn find_library_dirs(steam_root: &Path) -> Vec<PathBuf> {
     if let Ok(raw) = fs::read_to_string(&vdf_path) {
         if let Some(root) = parse_vdf(&raw) {
             if let Some(libs) = root.get_ci("libraryfolders").and_then(|v| v.as_map()) {
-                for (_, entry) in libs {
+                for entry in libs.values() {
                     if let Some(p_str) = entry.get_str_ci("path") {
                         let pb = PathBuf::from(p_str.replace("\\\\", "\\"));
                         if pb.exists() && !dirs.iter().any(|d| d.eq_ignore_ascii_case(&pb)) {

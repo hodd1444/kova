@@ -32,6 +32,7 @@ export function AddManualGameModal() {
     droppedExePath ? deriveGameTitle(droppedExePath) : ""
   );
   const [exePath, setExePath] = useState(() => droppedExePath ?? "");
+  const [rom, setRom] = useState("");
   const [launchArgs, setLaunchArgs] = useState("");
   const [status, setStatus] = useState<GameStatus>("backlog");
   const [submitting, setSubmitting] = useState(false);
@@ -71,6 +72,7 @@ export function AddManualGameModal() {
       title: title.trim(),
       executablePath: exePath.trim(),
       launchArgs: launchArgs.trim() || null,
+      emulated: !!rom && launchArgs.includes(rom),
       status,
     });
     setSubmitting(false);
@@ -149,6 +151,14 @@ export function AddManualGameModal() {
             />
           </div>
 
+          <button type="button" className="text-xs text-[#ff896f] text-left" onClick={async () => {
+            const rom = await openDialog({ multiple:false, title:"Select a game file for this emulator" });
+            if (typeof rom === "string") {
+              setRom(rom);
+              setTitle(deriveGameTitle(rom));
+              setLaunchArgs('"' + rom + '"');
+            }
+          }}>Using an emulator? Pick a ROM as its launch argument</button>
           <div className="space-y-1.5">
             <label className="text-[#CBD5E1] font-medium">Launch Arguments (optional)</label>
             <input

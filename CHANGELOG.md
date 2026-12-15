@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.1.0 — Library, saves and Discord
+
+Download **Kova_1.1.0_x64-setup.exe** for Windows x64. Quit Kova from the tray before upgrading. Back up your library using Settings → Backup .db before opening the new version, which extends the database schema.
+
+### Changes
+
+- Added smart collections, saved searches, duplicate review, GOG discovery, a play journal and annual summaries.
+- Added save verification, restore previews, safety backups, scheduled ZIP snapshots and Ludusavi preview imports.
+- Added fullscreen couch mode, launch delays, companion ordering, a ROM picker and optional portable data storage.
+- Fixed a Settings crash, Steam playtime double counting on rescans, stale last-played dates and merging games with save settings.
+- Added branded Discord activity, optional session and game stats, automatic updates on launcher handoff and a Refresh Discord button in the overlay.
+
+### Discord and upgrade notes
+
+Discord controls activity priority. If Fortnite takes over in the lobby, disable sharing for Fortnite under Discord → User Settings → Registered Games and keep global activity sharing enabled. Fortnite stats require a separate tracker export. Steam achievements require a SteamID64 and personal Web API key. See the [setup guide](https://github.com/hodd1444/kova/blob/v1.1.0/README.md#discord-activity).
+
+The playtime fix preserves existing totals. It cannot reliably identify overlap in previously imported history.
+
 ## v1.0.0 — Initial Public Release
 
 ### Brand, Installer & UI

@@ -74,6 +74,8 @@ struct RunningSession {
     provider: Option<String>,
     steam_appid: Option<String>,
     base_total_seconds: i64,
+    session_number: i64,
+    best_minutes: i64,
     pid: u32,
     started_at: i64,
     active_seconds: i64,
@@ -95,6 +97,7 @@ pub struct TrackerState {
     idle_pause_minutes: Arc<AtomicU32>,
     restore_on_exit: Arc<AtomicBool>,
     launch_boost_until: Arc<AtomicI64>,
+    launch_target: Arc<Mutex<Option<String>>>,
 }
 
 impl TrackerState {
@@ -108,12 +111,16 @@ impl TrackerState {
             window_visible: Arc::new(AtomicBool::new(true)),
             idle_pause_minutes: Arc::new(AtomicU32::new(initial_settings.idle_pause_minutes)),
             restore_on_exit: Arc::new(AtomicBool::new(initial_settings.restore_from_tray_on_exit)),
+            launch_target: Arc::default(),
             launch_boost_until: Arc::new(AtomicI64::new(0)),
         }
     }
 
     /// Boosts process detection cadence to 1s for 90s right after launching a game from Kova.
-    pub fn notify_game_launched(&self) {
+    pub fn notify_game_launched(&self, id: &str) {
+        if let Ok(mut target) = self.launch_target.lock() {
+            *target = Some(id.to_owned());
+        }
         let until = Utc::now().timestamp() + LAUNCH_BOOST_WINDOW_SECS;
         self.launch_boost_until.store(until, Ordering::Relaxed);
     }
@@ -204,10 +211,7 @@ pub fn normalize_path(path: &str) -> String {
 }
 
 pub fn is_excluded_exe(exe_path_lower: &str) -> bool {
-    let file_name = exe_path_lower
-        .rsplit('\\')
-        .next()
-        .unwrap_or(exe_path_lower);
+    let file_name = exe_path_lower.rsplit('\\').next().unwrap_or(exe_path_lower);
     EXCLUDED_EXE_PATTERNS
         .iter()
         .any(|pat| file_name.contains(pat))
@@ -305,7 +309,10 @@ pub fn match_running_processes<'a>(
 
 /// Streams running Windows processes directly via `CreateToolhelp32Snapshot` with zero
 /// persistent process-table allocation, returning the best matching `(target_idx, pid, exe)`.
-fn scan_win32_for_match(targets: &[TrackedTarget]) -> Option<(usize, u32, String)> {
+fn scan_win32_for_match(
+    targets: &[TrackedTarget],
+    preferred: Option<&str>,
+) -> Option<(usize, u32, String)> {
     if targets.is_empty() {
         return None;
     }
@@ -328,9 +335,20 @@ fn scan_win32_for_match(targets: &[TrackedTarget]) -> Option<(usize, u32, String
             return false;
         }
 
+        // Several ROMs can share an emulator. Prefer the explicit Kova launch.
+        if let Some(id) = preferred {
+            if let Some(idx) = targets
+                .iter()
+                .position(|t| t.game_id == id && t.exact_exes.contains(&lower_buf))
+            {
+                exact_hit = Some((idx, pid, exe_raw.to_owned()));
+                return true;
+            }
+        }
         // Exact exe match -> stop scanning immediately!
         for (idx, t) in targets.iter().enumerate() {
-            if t.exact_exes.iter().any(|e| e == &lower_buf) {
+            if t.provider.as_deref() != Some("rom") && t.exact_exes.iter().any(|e| e == &lower_buf)
+            {
                 exact_hit = Some((idx, pid, exe_raw.to_string()));
                 return true;
             }
@@ -386,6 +404,9 @@ fn to_presence_game(sess: &RunningSession) -> PresenceGame {
         title: sess.game_title.clone(),
         provider: sess.provider.clone(),
         started_at: sess.started_at,
+        session_number: sess.session_number,
+        game_stats: None,
+        best_minutes: sess.best_minutes.max(sess.active_seconds / 60),
         total_seconds: sess.base_total_seconds + sess.active_seconds,
         steam_appid: sess.steam_appid.clone(),
         is_paused_idle: sess.is_paused_idle,
@@ -404,6 +425,52 @@ pub fn spawn_tracker(
         let mut current: Option<RunningSession> = None;
         let mut targets: Arc<Vec<TrackedTarget>> = Arc::new(Vec::new());
         let mut library_count: usize = 0;
+
+        let finish = |sess: &RunningSession, exited: bool| {
+            let id = &sess.game_id;
+            finalize_session(&db, sess, Utc::now().timestamp());
+            automation.run_post_exit(id);
+            if let Ok(mut active) = state.active.lock() {
+                *active = None;
+            }
+            if let Ok(mut snapshot) = state.active_snapshot.lock() {
+                *snapshot = None;
+            }
+            if state.is_window_visible() {
+                let _ = app.emit("tracker:session-update", Option::<ActiveSessionInfo>::None);
+                let _ = app.emit("tracker:session-ended", id);
+            }
+            if exited {
+                let seconds = sess.active_seconds;
+                let (db, app, data_dir, id) =
+                    (db.clone(), app.clone(), app_data_dir.clone(), id.clone());
+                tokio::task::spawn_blocking(move || {
+                    let result = (|| -> crate::error::AppResult<()> {
+                        let cfg = db.get_save_config(&id)?;
+                        if cfg.auto_backup_on_exit
+                            && !cfg.paths.is_empty()
+                            && seconds >= i64::from(db.get_settings()?.exit_backup_min_minutes) * 60
+                        {
+                            let game = db.get_game(&id)?;
+                            let root = saves::resolve_backup_root(&db, &data_dir);
+                            let snap = saves::create_snapshot(
+                                &db,
+                                &root,
+                                &game,
+                                Some("Auto Exit Backup"),
+                                true,
+                            )?;
+                            let _ = app.emit("saves:snapshot-created", snap);
+                        }
+                        Ok(())
+                    })();
+                    if let Err(err) = result {
+                        tracing::warn!("Exit backup failed: {err}");
+                        let _ = app.emit("saves:backup-error", err.to_string());
+                    }
+                });
+            }
+        };
 
         loop {
             // Adaptive poll cadence: snappy when active or just launched, ultra-low CPU when idle in tray
@@ -429,44 +496,35 @@ pub fn spawn_tracker(
                 }
                 if let Some(sess) = &current {
                     if !targets.iter().any(|t| t.game_id == sess.game_id) {
+                        finish(sess, !win_proc::is_pid_alive(sess.pid));
                         current = None;
-                        if let Ok(mut guard) = state.active.lock() {
-                            *guard = None;
-                        }
-                        if state.is_window_visible() {
-                            let _ =
-                                app.emit("tracker:session-update", Option::<ActiveSessionInfo>::None);
-                        }
                         tray::refresh_tray_menu(&app, &db, None);
                         discord.set_idle(library_count);
                     }
                 }
             }
 
-            if targets.is_empty() {
-                continue;
-            }
-
-            let now_instant = Instant::now();
-            let now_unix = Utc::now().timestamp();
-
-            // Synchronize force-stopped / excluded games cleared from commands::stop_game
-            if let Ok(mut fg) = state.force_stopped_game.lock() {
-                if let Some(cleared_gid) = fg.take() {
-                    if let Some(ref sess) = current {
-                        if sess.game_id == cleared_gid {
-                            finalize_session(&db, sess, now_unix);
-                            current = None;
-                            if let Ok(mut snap) = state.active_snapshot.lock() {
-                                *snap = None;
-                            }
-                            if state.is_window_visible() {
-                                let _ = app.emit("tracker:session-ended", cleared_gid);
-                            }
-                        }
+            let stopped = state
+                .force_stopped_game
+                .lock()
+                .ok()
+                .and_then(|mut g| g.take());
+            if let Some(sess) = &current {
+                if stopped.as_ref() == Some(&sess.game_id) {
+                    finish(sess, true);
+                    current = None;
+                    if state.restore_on_exit.load(Ordering::Relaxed)
+                        && state.take_hidden_by_launch()
+                    {
+                        tray::show_main_window(&app);
                     }
                 }
             }
+            if targets.is_empty() {
+                continue;
+            }
+            let now_instant = Instant::now();
+            let now_unix = Utc::now().timestamp();
 
             // O(1) Fast Path: If a game is currently running and its PID is still alive,
             // skip enumerating OS processes completely (~0.01ms)!
@@ -486,9 +544,17 @@ pub fn spawn_tracker(
             if active_still_alive {
                 if let Some(sess) = &mut current {
                     let prev_idle = sess.is_paused_idle;
+                    let previous_minute = sess.active_seconds / 60;
                     advance_session(&app, &db, &state, sess, now_instant, now_unix, is_idle);
-                    if prev_idle != sess.is_paused_idle {
+                    if prev_idle != sess.is_paused_idle
+                        || previous_minute != sess.active_seconds / 60
+                    {
                         discord.set_playing(to_presence_game(sess));
+                        if previous_minute != sess.active_seconds / 60
+                            && (sess.active_seconds / 60) % 5 == 0
+                        {
+                            discord.refresh_stats(&to_presence_game(sess), &db, &app_data_dir);
+                        }
                     }
                 }
                 continue;
@@ -496,33 +562,46 @@ pub fn spawn_tracker(
 
             // Slow path offloaded to spawn_blocking so Tokio async runtime is never stalled
             let targets_scan = targets.clone();
-            let matched = tokio::task::spawn_blocking(move || scan_win32_for_match(&targets_scan))
-                .await
-                .ok()
-                .flatten();
+            let preferred = if state.is_launch_boosted() {
+                state.launch_target.lock().ok().and_then(|g| g.clone())
+            } else {
+                None
+            };
+            let matched = tokio::task::spawn_blocking(move || {
+                scan_win32_for_match(&targets_scan, preferred.as_deref())
+            })
+            .await
+            .ok()
+            .flatten();
 
             match (&mut current, matched) {
                 (Some(sess), Some((idx, pid, exe))) if sess.game_id == targets[idx].game_id => {
                     // Launcher handoff succeeded: update tracked PID & continue seamlessly
+                    // Publish immediately when the launcher hands off to the real game.
+                    let changed_process = sess.pid != pid;
                     sess.pid = pid;
                     sess.detected_exe = exe;
                     let prev_idle = sess.is_paused_idle;
+                    let previous_minute = sess.active_seconds / 60;
                     advance_session(&app, &db, &state, sess, now_instant, now_unix, is_idle);
-                    if prev_idle != sess.is_paused_idle {
+                    if changed_process
+                        || prev_idle != sess.is_paused_idle
+                        || previous_minute != sess.active_seconds / 60
+                    {
                         discord.set_playing(to_presence_game(sess));
+                        if previous_minute != sess.active_seconds / 60
+                            && (sess.active_seconds / 60) % 5 == 0
+                        {
+                            discord.refresh_stats(&to_presence_game(sess), &db, &app_data_dir);
+                        }
                     }
                 }
                 (Some(sess), Some((idx, pid, new_exe))) => {
                     // Switched directly to another game — finalize and clean up previous game first
-                    let prev_game_id = sess.game_id.clone();
-                    finalize_session(&db, sess, now_unix);
-                    automation.run_post_exit(&prev_game_id);
-                    if state.is_window_visible() {
-                        let _ = app.emit("tracker:session-ended", prev_game_id);
-                    }
-
+                    finish(sess, true);
                     let target = &targets[idx];
-                    let next = start_session(target, pid, new_exe, now_unix, now_instant, is_idle);
+                    let next =
+                        start_session(&db, target, pid, new_exe, now_unix, now_instant, is_idle);
                     let info = to_active_info(&next);
                     if let Ok(mut guard) = state.active.lock() {
                         *guard = Some(info.clone());
@@ -535,60 +614,16 @@ pub fn spawn_tracker(
                     }
                     tray::refresh_tray_menu(&app, &db, Some(&next.game_title));
                     discord.set_playing(to_presence_game(&next));
+                    discord.refresh_stats(&to_presence_game(&next), &db, &app_data_dir);
                     current = Some(next);
                 }
                 (Some(sess), None) => {
                     // Process gone — wait for launcher handoff grace window (GRACE_PERIOD_SECS)
                     if sess.last_seen.elapsed() >= Duration::from_secs(GRACE_PERIOD_SECS) {
-                        let ended_game_id = sess.game_id.clone();
-                        let session_secs = sess.active_seconds;
-                        finalize_session(&db, sess, now_unix);
+                        finish(sess, true);
                         current = None;
-
-                        if let Ok(mut guard) = state.active.lock() {
-                            *guard = None;
-                        }
-                        if let Ok(mut snap) = state.active_snapshot.lock() {
-                            *snap = None;
-                        }
-                        if state.is_window_visible() {
-                            let _ = app
-                                .emit("tracker:session-update", Option::<ActiveSessionInfo>::None);
-                            let _ = app.emit("tracker:session-ended", ended_game_id.clone());
-                        }
                         tray::refresh_tray_menu(&app, &db, None);
                         discord.set_idle(library_count);
-
-                        // Restore Windows power plan & close companion apps
-                        automation.run_post_exit(&ended_game_id);
-
-                        // Auto-backup saves on game exit if enabled & session >= 2 mins
-                        if session_secs >= 120 {
-                            if let Ok(cfg) = db.get_save_config(&ended_game_id) {
-                                if cfg.auto_backup_on_exit && !cfg.paths.is_empty() {
-                                    let db_b = db.clone();
-                                    let data_dir_b = app_data_dir.clone();
-                                    let app_b = app.clone();
-                                    let gid_b = ended_game_id.clone();
-                                    tokio::task::spawn_blocking(move || {
-                                        if let Ok(game) = db_b.get_game(&gid_b) {
-                                            let backup_root =
-                                                saves::resolve_backup_root(&db_b, &data_dir_b);
-                                            if let Ok(snap) = saves::create_snapshot(
-                                                &db_b,
-                                                &backup_root,
-                                                &game,
-                                                Some("Auto Exit Backup"),
-                                                true,
-                                            ) {
-                                                let _ = app_b.emit("saves:snapshot-created", snap);
-                                            }
-                                        }
-                                    });
-                                }
-                            }
-                        }
-
                         if state.restore_on_exit.load(Ordering::Relaxed)
                             && state.take_hidden_by_launch()
                         {
@@ -601,7 +636,7 @@ pub fn spawn_tracker(
                 (None, Some((idx, pid, exe))) => {
                     // New game detected
                     let target = &targets[idx];
-                    let next = start_session(target, pid, exe, now_unix, now_instant, is_idle);
+                    let next = start_session(&db, target, pid, exe, now_unix, now_instant, is_idle);
                     let info = to_active_info(&next);
                     if let Ok(mut guard) = state.active.lock() {
                         *guard = Some(info.clone());
@@ -614,6 +649,7 @@ pub fn spawn_tracker(
                     }
                     tray::refresh_tray_menu(&app, &db, Some(&next.game_title));
                     discord.set_playing(to_presence_game(&next));
+                    discord.refresh_stats(&to_presence_game(&next), &db, &app_data_dir);
                     current = Some(next);
                 }
                 (None, None) => {}
@@ -647,7 +683,7 @@ fn advance_session(
     if sess.last_heartbeat.elapsed() >= Duration::from_secs(HEARTBEAT_SECS)
         && sess.active_seconds >= MIN_SESSION_SECS
     {
-        let _ = db.upsert_session(
+        if let Err(err) = db.upsert_session(
             &sess.session_id,
             &sess.game_id,
             sess.provider.as_deref(),
@@ -656,7 +692,9 @@ fn advance_session(
             sess.active_seconds,
             false,
             Some(&sess.detected_exe),
-        );
+        ) {
+            tracing::warn!("Unable to persist session: {err}");
+        }
         sess.last_heartbeat = now_instant;
     }
 
@@ -674,6 +712,7 @@ fn advance_session(
 }
 
 fn start_session(
+    db: &Database,
     target: &TrackedTarget,
     pid: u32,
     exe: String,
@@ -681,13 +720,18 @@ fn start_session(
     now_instant: Instant,
     is_idle: bool,
 ) -> RunningSession {
+    let (count, best_minutes) = db.session_stats(&target.game_id).unwrap_or((-1, 0));
     RunningSession {
+        session_number: count + 1,
+        best_minutes,
         session_id: Uuid::new_v4().to_string(),
         game_id: target.game_id.clone(),
         game_title: target.game_title.clone(),
         provider: target.provider.clone(),
         steam_appid: target.steam_appid.clone(),
-        base_total_seconds: target.total_seconds,
+        base_total_seconds: db
+            .get_game(&target.game_id)
+            .map_or(target.total_seconds, |g| g.total_seconds),
         pid,
         started_at: now_unix,
         active_seconds: 0,
@@ -714,7 +758,7 @@ fn to_active_info(sess: &RunningSession) -> ActiveSessionInfo {
 
 fn finalize_session(db: &Database, sess: &RunningSession, now_unix: i64) {
     if sess.active_seconds >= MIN_SESSION_SECS {
-        let _ = db.upsert_session(
+        if let Err(err) = db.upsert_session(
             &sess.session_id,
             &sess.game_id,
             sess.provider.as_deref(),
@@ -723,7 +767,9 @@ fn finalize_session(db: &Database, sess: &RunningSession, now_unix: i64) {
             sess.active_seconds,
             false,
             Some(&sess.detected_exe),
-        );
+        ) {
+            tracing::warn!("Unable to persist session: {err}");
+        }
     }
 }
 

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Game {
+    pub journal: Journal,
     pub id: String,
     pub title: String,
     pub sort_title: String,
@@ -142,6 +143,8 @@ pub struct UninstallResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManualGameInput {
+    #[serde(default)]
+    pub emulated: bool,
     pub title: String,
     pub executable_path: String,
     pub launch_args: Option<String>,
@@ -154,6 +157,7 @@ pub struct ManualGameInput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameUpdateInput {
+    pub journal: Option<Journal>,
     pub title: Option<String>,
     pub status: Option<String>,
     pub category: Option<String>,
@@ -237,6 +241,8 @@ pub struct LaunchProfile {
     pub working_dir: Option<String>,
     pub high_performance_power: bool,
     pub pre_launch_apps: Vec<String>,
+    #[serde(default)]
+    pub delay_seconds: u32,
     pub close_companion_on_exit: bool,
     pub created_at: i64,
 }
@@ -254,6 +260,8 @@ pub struct LaunchProfileInput {
     pub working_dir: Option<String>,
     pub high_performance_power: bool,
     pub pre_launch_apps: Vec<String>,
+    #[serde(default)]
+    pub delay_seconds: u32,
     pub close_companion_on_exit: bool,
 }
 
@@ -332,6 +340,10 @@ pub struct AppSettings {
     pub discord_rpc_show_idle: bool,
     #[serde(default = "default_true")]
     pub discord_rpc_show_playtime: bool,
+    #[serde(default)]
+    pub discord_rpc_show_sessions: bool,
+    #[serde(default)]
+    pub discord_rpc_game_stats: bool,
     #[serde(default = "default_true")]
     pub global_hotkey_enabled: bool,
     #[serde(default = "default_global_hotkey")]
@@ -358,6 +370,10 @@ pub struct AppSettings {
     pub update_repo: Option<String>,
     #[serde(default)]
     pub save_backup_dir: Option<String>,
+    #[serde(default)]
+    pub backup_interval_hours: u32,
+    #[serde(default)]
+    pub exit_backup_min_minutes: u32,
     pub steamgriddb_api_key: Option<String>,
     pub steam_api_key: Option<String>,
     pub steam_id: Option<String>,
@@ -440,6 +456,7 @@ fn default_providers() -> Vec<String> {
         "ubisoft".into(),
         "ea".into(),
         "riot".into(),
+        "gog".into(),
         "manual".into(),
     ]
 }
@@ -458,6 +475,8 @@ impl Default for AppSettings {
             discord_rpc_enabled: true,
             discord_rpc_show_idle: false,
             discord_rpc_show_playtime: true,
+            discord_rpc_show_sessions: false,
+            discord_rpc_game_stats: false,
             global_hotkey_enabled: true,
             global_hotkey: default_global_hotkey(),
             sounds_enabled: true,
@@ -471,6 +490,8 @@ impl Default for AppSettings {
             check_updates_on_startup: true,
             update_repo: default_update_repo(),
             save_backup_dir: None,
+            backup_interval_hours: 0,
+            exit_backup_min_minutes: 0,
             steamgriddb_api_key: None,
             steam_api_key: None,
             steam_id: None,
@@ -501,4 +522,14 @@ pub fn normalize_sort_title(title: &str) -> String {
         }
     }
     lower
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Journal {
+    pub rating: u8,
+    pub review: String,
+    pub completions: Vec<String>,
+    pub session_notes: std::collections::BTreeMap<String, String>,
+    pub milestones: Vec<String>,
 }

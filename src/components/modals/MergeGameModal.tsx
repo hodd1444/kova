@@ -1,3 +1,4 @@
+import { titleKey } from "@/lib/collections";
 import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { GitMerge, X } from "lucide-react";
@@ -22,6 +23,7 @@ export function MergeGameModal() {
   const candidates = games
     .filter((g) => g.id !== primary.id)
     .filter((g) => !query.trim() || g.title.toLowerCase().includes(query.toLowerCase()))
+    .sort((a,b) => Number(titleKey(b.title) === titleKey(primary.title)) - Number(titleKey(a.title) === titleKey(primary.title)))
     .slice(0, 12);
 
   return (

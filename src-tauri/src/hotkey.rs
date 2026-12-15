@@ -222,15 +222,14 @@ pub fn spawn_global_hotkey(app: AppHandle, state: GlobalHotkeyState) {
                 while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
                     if msg.message == WM_APP_REBIND {
                         apply_binding(&state);
-                    } else if msg.message == WM_HOTKEY && msg.wParam == HOTKEY_ID as usize {
-                        if state.is_enabled() && !state.is_recording_paused() {
-                            // Dispatch onto the main UI thread so WebView2 window creation
-                            // never runs on this 128 KB background hotkey thread.
-                            let app_c = app.clone();
-                            let _ = app.run_on_main_thread(move || {
-                                toggle_floating_overlay(&app_c);
-                            });
-                        }
+                    } else if msg.message == WM_HOTKEY && msg.wParam == HOTKEY_ID as usize
+                        && state.is_enabled() && !state.is_recording_paused()
+                    {
+                        // Create WebView2 windows on the main UI thread.
+                        let app_c = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            toggle_floating_overlay(&app_c);
+                        });
                     }
                 }
 

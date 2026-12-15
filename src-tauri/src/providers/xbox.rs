@@ -156,11 +156,12 @@ fn enrich_with_appx_aumids(results: &mut Vec<DiscoveredGame>, seen: &mut HashSet
             .unwrap_or_default()
     };
 
+    let executable = Regex::new(r#"<Executable[^>]*\bId\s*=\s*"([^"]+)""#)
+            .ok();
     for entry in entries {
         let cfg_path = Path::new(&entry.install_location).join("MicrosoftGame.config");
         let xml = fs::read_to_string(&cfg_path).unwrap_or_default();
-        let exe_id = Regex::new(r#"<Executable[^>]*\bId\s*=\s*"([^"]+)""#)
-            .ok()
+        let exe_id = executable.as_ref()
             .and_then(|re| re.captures(&xml))
             .and_then(|c| c.get(1))
             .map(|m| m.as_str().to_string())

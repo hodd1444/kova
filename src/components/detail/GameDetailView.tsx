@@ -1,3 +1,4 @@
+import { GameJournal } from "./GameJournal";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -106,8 +107,16 @@ export function GameDetailView({ gameId }: Props) {
   const [editingImported, setEditingImported] = useState(false);
   const [importedHoursInput, setImportedHoursInput] = useState("0");
   const [newTagInput, setNewTagInput] = useState("");
+  const [extras, setExtras] = useState<Awaited<ReturnType<typeof api.getStoreExtras>>>(null);
   const [refreshingArt, setRefreshingArt] = useState(false);
 
+  useEffect(() => {
+    let stale = false;
+    if (!refreshingArt) void api.getStoreExtras(gameId).then(value => {
+      if (!stale) setExtras(value);
+    }).catch(() => { if (!stale) setExtras(null); });
+    return () => { stale = true; };
+  }, [gameId, refreshingArt, game?.updatedAt]);
   const notesRef = useRef<HTMLTextAreaElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const sourceMenuRef = useRef<HTMLDivElement>(null);
@@ -830,6 +839,17 @@ export function GameDetailView({ gameId }: Props) {
       <div className="px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 pb-10 relative z-10">
         {/* Left Column (7 cols): Playtime Activity + Description + Sessions */}
         <div className="lg:col-span-7 space-y-5">
+          {extras && <div className="space-y-2 text-xs text-[#b8c2d4]">
+            <div>{[extras.publisher, extras.releaseDate].filter(Boolean).join(" · ")}</div>
+            {!!extras.screenshots.length && <details>
+              <summary className="cursor-pointer">Screenshots · {extras.screenshots.length}</summary>
+              <div className="grid grid-cols-2 gap-2 mt-2">
+                {extras.screenshots.map((url,i) => <button key={url} onClick={() => void openUrl(url)}>
+                  <img className="rounded-lg" src={url} loading="lazy" alt={`${game.title} screenshot ${i+1}`}/>
+                </button>)}
+              </div>
+            </details>}
+          </div>}
           {game.description && (
             <div className="p-4 rounded-2xl glass-panel text-[13.5px] text-[#B8C2D4] leading-relaxed">
               {game.description}
@@ -991,6 +1011,22 @@ export function GameDetailView({ gameId }: Props) {
         {/* Right Column (5 cols): HLTB + Gamer's Toolbox Bento Cards */}
         <div className="lg:col-span-5 space-y-4">
           {game.category === "game" && <HltbCard game={game} />}
+          <details className="glass-panel rounded-2xl p-5 text-xs text-[#b8c2d4]">
+            <summary className="cursor-pointer text-sm font-semibold text-white">Edit game information</summary>
+            <form key={game.id} className="mt-3 grid gap-2" onSubmit={e => {
+              e.preventDefault();
+              const data = new FormData(e.currentTarget);
+              const field = (name:string) => String(data.get(name) ?? "").trim();
+              void updateGame(game.id, { developer: field("developer"), description: field("description"),
+                genres: field("genres").split(",").map(g => g.trim()).filter(Boolean) });
+            }}>
+              <input aria-label="Developer" name="developer" placeholder="Developer" defaultValue={game.developer ?? ""} className="p-2 rounded-lg bg-black/30"/>
+              <input aria-label="Genres" name="genres" placeholder="Genres, comma separated" defaultValue={game.genres.join(", ")} className="p-2 rounded-lg bg-black/30"/>
+              <textarea aria-label="Description" name="description" rows={4} placeholder="Description" defaultValue={game.description ?? ""} className="p-2 rounded-lg bg-black/30"/>
+              <button className="btn-ember p-2 rounded-lg">Save information</button>
+            </form>
+          </details>
+          <GameJournal key={game.id} game={game} sessions={sessions} />
           {/* Game Notes & Quick Links */}
           <div className="p-5 rounded-2xl glass-panel space-y-3.5">
             <div className="flex items-center justify-between">

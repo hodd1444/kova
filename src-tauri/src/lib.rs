@@ -43,6 +43,11 @@ pub struct AppState {
 /// Preserves existing `%LOCALAPPDATA%\Gamecenter` library & playtime if already present,
 /// otherwise uses `%LOCALAPPDATA%\Kova` for fresh installs.
 fn resolve_app_data_dir() -> (PathBuf, PathBuf) {
+    if std::env::args().any(|a| a == "--portable") {
+        if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("KovaData"))) {
+            return (dir.clone(), dir.join("kova.db"));
+        }
+    }
     if let Some(base) = BaseDirs::new() {
         let kova_dir = base.data_local_dir().join("Kova");
         let kova_db = kova_dir.join("kova.db");
@@ -178,6 +183,7 @@ pub fn run() {
             tray::setup_tray(&handle, &db)?;
             single_instance::spawn_wake_listener(handle.clone());
             hotkey::spawn_global_hotkey(handle.clone(), hotkey_state.clone());
+            saves::start_scheduler(handle.clone(), db.clone(), tracker.clone(), data_dir.clone());
             tracker::spawn_tracker(
                 handle.clone(),
                 db.clone(),
@@ -329,6 +335,7 @@ pub fn run() {
             commands::delete_game,
             commands::merge_games,
             commands::set_primary_source,
+            commands::get_store_extras,
             commands::fetch_game_media,
             commands::set_custom_game_image,
             commands::set_custom_game_image_bytes,
@@ -356,11 +363,13 @@ pub fn run() {
             commands::list_launch_profiles,
             commands::upsert_launch_profile,
             commands::delete_launch_profile,
+            commands::ludusavi_preview,
             commands::detect_game_save_paths,
             commands::get_save_config,
             commands::save_save_config,
             commands::list_save_snapshots,
             commands::create_save_snapshot,
+            commands::preview_snapshot,
             commands::restore_save_snapshot,
             commands::toggle_pin_snapshot,
             commands::delete_save_snapshot,

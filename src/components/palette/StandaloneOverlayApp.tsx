@@ -15,6 +15,8 @@ import type { ActiveSessionInfo, Game } from "@/types";
 export function StandaloneOverlayApp() {
   const [games, setGames] = useState<Game[]>([]);
   const [activeSession, setActiveSession] = useState<ActiveSessionInfo | null>(null);
+  const [discordEnabled, setDiscordEnabled] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [soundsEnabled, setSoundsEnabled] = useState(true);
   const [shortcutLabel, setShortcutLabel] = useState("Ctrl+Alt+Space");
   const [query, setQuery] = useState("");
@@ -32,6 +34,7 @@ export function StandaloneOverlayApp() {
       ]);
       setGames(gList);
       setActiveSession(active);
+      setDiscordEnabled(settings.discordRpcEnabled);
       setSoundsEnabled(settings.soundsEnabled);
       setShortcutLabel(settings.globalHotkey || "Ctrl+Alt+Space");
     } catch {
@@ -238,6 +241,21 @@ export function StandaloneOverlayApp() {
 
         {/* Results List */}
         <div className="max-h-[346px] overflow-y-auto p-2 space-y-1 no-scrollbar">
+          {activeSession && !query && <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/5 text-xs text-[#2dd4bf]">
+            <span className="truncate">
+              {activeSession.gameTitle} · {activeSession.isPausedIdle ? "Paused" : "Playing"} · {Math.floor(activeSession.elapsedSeconds / 60)} min active
+            </span>
+            {discordEnabled && <button className="shrink-0 text-white hover:text-[#ff896f]"
+              disabled={refreshing} onClick={async () => {
+                setRefreshing(true);
+                setErrorMsg(null);
+                try {
+                  const status = await api.reconnectDiscordRpc();
+                  if (status.state !== "connected") setErrorMsg(status.detail);
+                } catch (e) { setErrorMsg(String(e)); }
+                finally { setRefreshing(false); inputRef.current?.focus(); }
+              }}>{refreshing ? "Reconnecting…" : "Refresh Discord"}</button>}
+          </div>}
           {errorMsg && (
             <div className="mx-1.5 mb-1 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-400/35 text-xs text-rose-200">
               {errorMsg}

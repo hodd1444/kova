@@ -39,10 +39,15 @@ pub fn setup_tray(app: &AppHandle, db: &Database) -> tauri::Result<()> {
                     app.exit(0);
                 }
                 other if other.starts_with("launch:") => {
-                    let game_id = other.trim_start_matches("launch:");
-                    if let Some(state) = app.try_state::<crate::AppState>() {
-                        let _ = crate::commands::launch_game_core(app, &state, game_id, None, None);
-                    }
+                    let game_id = other.trim_start_matches("launch:").to_owned();
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(state) = app.try_state::<crate::AppState>() {
+                            if let Err(e) = crate::commands::launch_game_core(&app, &state, &game_id, None, None).await {
+                                tracing::warn!("Tray launch failed: {e}");
+                            }
+                        }
+                    });
                 }
                 _ => {}
             }

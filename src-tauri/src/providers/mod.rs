@@ -1,6 +1,7 @@
 pub mod battlenet;
 pub mod classifier;
 pub mod ea;
+pub mod gog;
 pub mod epic;
 pub mod riot;
 pub mod steam;
@@ -31,6 +32,7 @@ pub fn all_providers() -> Vec<Box<dyn LauncherProvider>> {
         Box::new(battlenet::BattleNetProvider),
         Box::new(ubisoft::UbisoftProvider),
         Box::new(ea::EaProvider),
+        Box::new(gog::GogProvider),
         Box::new(riot::RiotProvider),
     ]
 }
@@ -75,6 +77,7 @@ fn check_launcher_presence(provider_id: &str) -> bool {
                     .map(|l| Path::new(&l).join("Epic Games\\Launcher").exists())
                     .unwrap_or(false)
         }
+        "gog" => Path::new(r"C:\Program Files (x86)\GOG Galaxy\GalaxyClient.exe").exists(),
         "riot" => Path::new(&program_data)
             .join("Riot Games\\RiotClientInstalls.json")
             .exists(),
@@ -125,6 +128,7 @@ where
         report.scanned_providers.push(pid.to_string());
         let raw_discovered = provider.scan_installed();
 
+        let seen = raw_discovered.iter().map(|g| g.external_id.clone()).collect();
         for item in raw_discovered {
             if classifier::is_ignored_service(&item.title, &item.provider, &item.external_id) {
                 report.skipped_services += 1;
@@ -139,6 +143,7 @@ where
                     .push(format!("{}: {} ({})", provider.display_name(), item.title, e)),
             }
         }
+        db.reconcile_missing(pid, &seen)?;
     }
 
     Ok(report)
@@ -296,6 +301,9 @@ pub fn launch_source(source: &GameSource) -> AppResult<()> {
 
 /// Triggers the native launcher or Windows uninstaller for a game.
 pub fn uninstall_game_native(game: &Game) -> AppResult<UninstallResult> {
+    if game.sources.iter().any(|s| s.provider == "rom") {
+        return Err(AppError::InvalidInput("Remove the ROM entry from the library instead of uninstalling its emulator".into()));
+    }
     #[cfg(not(windows))]
     {
         let _ = game;

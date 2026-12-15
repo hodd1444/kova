@@ -2,10 +2,18 @@ use crate::db::Database;
 use crate::error::{AppError, AppResult};
 use crate::models::Game;
 use image::GenericImageView;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreExtras {
+    publisher: Option<String>,
+    release_date: Option<String>,
+    screenshots: Vec<String>,
+}
 
 #[derive(Clone)]
 pub struct MediaManager {
@@ -21,9 +29,14 @@ impl MediaManager {
             .timeout(Duration::from_secs(12))
             .pool_idle_timeout(Duration::from_secs(30))
             .pool_max_idle_per_host(2)
-            .user_agent("Kova/1.0.0")
+            .user_agent(concat!("Kova/", env!("CARGO_PKG_VERSION")))
             .build()?;
         Ok(Self { cache_dir, http })
+    }
+
+    pub fn store_extras(&self, game: &Game) -> Option<StoreExtras> {
+        let path = self.cache_dir.join(&game.id).join("store.json");
+        serde_json::from_slice(&fs::read(path).ok()?).ok()
     }
 
     pub async fn fetch_for_game(
@@ -44,7 +57,7 @@ impl MediaManager {
             .map(|p| Path::new(p).exists())
             .unwrap_or(false);
 
-        if !force && has_cover && has_hero && game.accent_color.is_some() {
+        if !force && has_cover && has_hero && game.accent_color.is_some() && self.store_extras(game).is_some() {
             return Ok(game.clone());
         }
 
@@ -182,8 +195,11 @@ impl MediaManager {
             }
 
             let is_direct_steam = game.sources.iter().any(|s| s.provider == "steam");
-            if description.is_none() || developer.is_none() || genres.is_none() {
-                if let Some((desc, dev, gen, app_type)) = self.fetch_steam_details(appid).await {
+            if force || description.is_none() || developer.is_none() || genres.is_none() || self.store_extras(game).is_none() {
+                if let Some((desc, dev, gen, app_type, extras)) = self.fetch_steam_details(appid).await {
+                    if let Err(e) = fs::write(game_dir.join("store.json"), serde_json::to_vec(&extras)?) {
+                        tracing::warn!("Failed to cache store details: {e}");
+                    }
                     if description.is_none() {
                         description = desc;
                     }
@@ -414,10 +430,8 @@ impl MediaManager {
             if optimize_image_bytes(&bytes, dst, 340, 510).is_ok() {
                 return Ok(());
             }
-        } else if fname.contains("hero") {
-            if optimize_image_bytes(&bytes, dst, 1120, 480).is_ok() {
-                return Ok(());
-            }
+        } else if fname.contains("hero") && optimize_image_bytes(&bytes, dst, 1120, 480).is_ok() {
+            return Ok(());
         }
 
         fs::write(dst, &bytes)?;
@@ -499,7 +513,7 @@ impl MediaManager {
     async fn fetch_steam_details(
         &self,
         appid: &str,
-    ) -> Option<(Option<String>, Option<String>, Vec<String>, Option<String>)> {
+    ) -> Option<(Option<String>, Option<String>, Vec<String>, Option<String>, StoreExtras)> {
         let resp = self
             .http
             .get("https://store.steampowered.com/api/appdetails")
@@ -539,7 +553,17 @@ impl MediaManager {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        Some((desc, dev, genres, app_type))
+        let screenshots = data["screenshots"].as_array().into_iter().flatten()
+            .filter_map(|s| s["path_full"].as_str())
+            .filter(|url| url.starts_with("https://shared.fastly.steamstatic.com/") ||
+                          url.starts_with("https://cdn.cloudflare.steamstatic.com/"))
+            .take(6).map(str::to_owned).collect();
+        let extras = StoreExtras {
+            publisher: data["publishers"][0].as_str().map(str::to_owned),
+            release_date: data["release_date"]["date"].as_str().map(str::to_owned),
+            screenshots,
+        };
+        Some((desc, dev, genres, app_type, extras))
     }
 
     async fn search_sgdb_game(&self, title: &str, api_key: &str) -> Option<u64> {

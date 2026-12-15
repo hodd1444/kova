@@ -1,3 +1,4 @@
+import { applyRule, type Rule } from "@/lib/collections";
 import { create } from "zustand";
 import { api } from "@/lib/api";
 import { playLaunchSound, playSuccessSound } from "@/lib/sounds";
@@ -78,6 +79,7 @@ interface GameStore {
   onlyFavorites: boolean;
   onlyInstalled: boolean;
   onlyNeverPlayed: boolean;
+  rule: Rule | "";
   onlyRecentlyAdded: boolean;
   searchQuery: string;
   sortBy: SortOption;
@@ -204,6 +206,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   onlyFavorites: false,
   onlyInstalled: false,
   onlyNeverPlayed: false,
+  rule: "",
   onlyRecentlyAdded: false,
   searchQuery: "",
   sortBy: "recent",
@@ -291,7 +294,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   refreshAnalytics: async () => {
     try {
       const [analytics, sessions] = await Promise.all([
-        api.getAnalytics(140),
+        api.getAnalytics(731),
         api.listSessions(undefined, 80),
       ]);
       set({ analytics, sessions });
@@ -773,6 +776,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       onlyFavorites: false,
       onlyInstalled: false,
       onlyNeverPlayed: false,
+      rule: "",
       onlyRecentlyAdded: false,
       searchQuery: "",
       focusedIndex: 0,
@@ -816,6 +820,7 @@ export function selectFilteredGames(state: GameStore): Game[] {
     list = list.filter((g) => g.category === "game");
   }
 
+  if (state.activeSection === "library") list = applyRule(list, state.rule);
   if (state.sourceFilter) {
     list = list.filter((g) => g.sources.some((s) => s.provider === state.sourceFilter));
   }
@@ -862,6 +867,12 @@ export function selectFilteredGames(state: GameStore): Game[] {
         ? "added"
         : state.sortBy;
   switch (sortMode) {
+    case "least":
+      sorted.sort((a,b) => a.totalSeconds - b.totalSeconds);
+      break;
+    case "oldest":
+      sorted.sort((a,b) => (a.lastPlayedAt ?? a.createdAt) - (b.lastPlayedAt ?? b.createdAt));
+      break;
     case "recent":
       sorted.sort((a, b) => {
         const diff = (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0);

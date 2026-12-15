@@ -1,3 +1,5 @@
+import { CouchMode } from "./CouchMode";
+import { Collections } from "./Collections";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -131,6 +133,8 @@ export function LibraryView() {
 
   const [hoveredSpotlightAccent, setHoveredSpotlightAccent] = useState<string | null>(null);
 
+  const [couch, setCouch] = useState(false);
+  const rule = useGameStore(s => s.rule);
   const filtered = useMemo(
     () => selectFilteredGames(useGameStore.getState()),
     [
@@ -144,11 +148,12 @@ export function LibraryView() {
       onlyNeverPlayed,
       onlyRecentlyAdded,
       searchQuery,
+      rule,
       sortBy,
     ]
   );
 
-  const hasFilters = Boolean(
+  const hasFilters = Boolean(rule ||
     sourceFilter ||
       statusFilter ||
       tagFilter ||
@@ -438,6 +443,8 @@ export function LibraryView() {
                   >
                     <option value="recent">Sort: Recently Played</option>
                     <option value="playtime">Sort: Most Played</option>
+                    <option value="least">Sort: Least Played</option>
+                    <option value="oldest">Sort: Longest Untouched</option>
                     <option value="shortest">Sort: Shortest to Beat (HLTB)</option>
                     <option value="title">Sort: Alphabetical</option>
                     <option value="size">Sort: Install Size</option>
@@ -448,6 +455,14 @@ export function LibraryView() {
             </div>
           </div>
 
+          {activeSection === "library" && <div className="flex items-center justify-between gap-3">
+            <Collections />
+            <button disabled={!filtered.some(g => g.isInstalled)} onClick={() => setCouch(true)}
+              className="flex shrink-0 items-center gap-2 text-xs text-[#b8c2d4] hover:text-white">
+              <Gamepad2 className="w-4 h-4"/> Couch mode
+            </button>
+          </div>}
+          {couch && <CouchMode games={filtered.filter(g => g.isInstalled)} close={() => setCouch(false)}/>}
           {/* Responsive Quick-Filter Chips for viewports below xl (< 1280px, e.g. 1024x680) */}
           {(activeSection === "library" || activeSection === "recent") && (
             <div className="flex xl:hidden items-center flex-wrap gap-1.5 text-[12px]">

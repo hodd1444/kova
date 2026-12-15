@@ -109,6 +109,10 @@ export function SettingsView() {
   useEffect(() => {
     void api.listHiddenGames().then(setHiddenGames).catch(() => {});
     refreshDiagnostics();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void api.getDiscordRpcStatus().then(setDiscordStatus).catch(() => {});
+    }, 5000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -339,7 +343,7 @@ export function SettingsView() {
     const appsCount = games.length - gameItems.length;
     const summary = [
       "### Kova Diagnostics",
-      `- **App Version:** v1.0.0`,
+      `- **App Version:** v1.1.0`,
       `- **OS / Engine:** ${navigator.platform || "Windows"} (${navigator.userAgent})`,
       `- **Library:** ${gameItems.length} games (${installedCount} installed), ${appsCount} apps/tools`,
       `- **Enabled Launchers:** ${draft.enabledProviders.join(", ") || "none"}`,
@@ -637,6 +641,32 @@ export function SettingsView() {
                 onChange={(v) => void applyInstantToggle({ discordRpcEnabled: v }, true)}
               />
               <ToggleRow
+                title="Show session stats in Discord"
+                desc="Share your session number and personal best session length for this game."
+                checked={!!draft.discordRpcShowSessions}
+                onChange={(v) => void applyInstantToggle({ discordRpcShowSessions: v }, true)}
+              />
+              <ToggleRow
+                title="Share game stats in Discord"
+                desc="Show Steam achievements or Fortnite wins and eliminations from a local tracker export. Off by default."
+                checked={!!draft.discordRpcGameStats}
+                onChange={(v) => void applyInstantToggle({ discordRpcGameStats: v }, true)}
+              />
+              {draft.discordRpcGameStats && <div className="space-y-2 text-xs text-[#94A3B8]">
+                <input className="w-full bg-black/30 rounded-lg px-3 py-2 text-white" placeholder="SteamID64 (optional)"
+                  value={draft.steamId ?? ""} onChange={e => setDraft({...draft, steamId:e.target.value.replace(/[^0-9]/g,"").slice(0,17)})}/>
+                <p>Steam also requires KOVA_STEAM_API_KEY in your environment. Restart Kova after setting the key. Kova sends your Steam ID and game ID to Steam.</p>
+                <p>For Fortnite, export wins and eliminations to fortnite-stats.json in the Kova data folder. Files older than 24 hours are ignored.</p>
+                <code className="block">{JSON.stringify({wins: 5, eliminations: 24})}</code>
+                <button className="text-[#2dd4bf]" onClick={() => void api.openAppDataFolder()}>Open data folder</button>
+              </div>}
+              <p className="text-xs text-[#94A3B8]">
+                Discord chooses which activity appears first. If Fortnite takes over in the lobby,
+                open Discord → User Settings → Games &amp; Apps → Registered Games and turn off
+                sharing for Fortnite only. Keep global activity sharing on. Use Reconnect to
+                publish Kova’s activity again.
+              </p>
+              <ToggleRow
                 title="Show total playtime in Discord status"
                 desc="Appends combined library hours (e.g. 'via Steam · 48.2h total')."
                 checked={draft.discordRpcShowPlaytime}
@@ -815,7 +845,7 @@ export function SettingsView() {
                     <ArrowUpCircle className="w-4 h-4 text-[#2DD4BF]" />
                     Updates
                     <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-[#CBD5E1]">
-                      v1.0.0
+                      v1.1.0
                     </span>
                   </h2>
                   <p className="text-[11px] text-[#7A8294] mt-0.5">
@@ -1015,6 +1045,23 @@ export function SettingsView() {
                 <Database className="w-4 h-4 text-[#2DD4BF]" />
                 Save Backups &amp; Portable Export
               </h2>
+              <label className="block text-xs text-[#b8c2d4]">
+                Back up all configured games while Kova runs
+                <select className="ml-3 bg-[#151922] rounded-lg p-2" value={draft.backupIntervalHours ?? 0}
+                  onChange={e => setDraft({...draft, backupIntervalHours:Number(e.target.value)})}>
+                  <option value={0}>Off</option><option value={6}>Every 6 hours</option>
+                  <option value={24}>Daily</option><option value={168}>Weekly</option>
+                </select>
+              </label>
+              <label className="block text-xs text-[#b8c2d4]">
+                Minimum playtime for exit backups
+                <select className="ml-3 bg-[#151922] rounded-lg p-2" value={draft.exitBackupMinMinutes ?? 0}
+                  onChange={e => setDraft({...draft, exitBackupMinMinutes:Number(e.target.value)})}>
+                  <option value={0}>Every session</option>
+                  {[1,2,5,10,30].map(n => <option key={n} value={n}>{n} min</option>)}
+                </select>
+              </label>
+              <p className="text-xs text-[#94a3b8]">Checks every 15 minutes. Active games are skipped. Choose a synced folder below for cloud copies.</p>
               <div className="flex gap-2">
                 <input
                   value={draft.saveBackupDir ?? ""}

@@ -62,14 +62,12 @@ pub async fn scan_launchers(app: AppHandle, state: State<'_, AppState>) -> AppRe
         tauri::async_runtime::spawn(async move {
             if let Ok(games) = db_media.list_games(false) {
                 for game in games {
-                    if game.cover_path.is_none() || game.hero_path.is_none() {
-                        if media
+                    if (game.cover_path.is_none() || game.hero_path.is_none()) && media
                             .fetch_for_game(&db_media, &game, sgdb_key.as_deref(), false)
                             .await
                             .is_ok()
                         {
-                            let _ = app_clone.emit("library:media-updated", &game.id);
-                        }
+                        let _ = app_clone.emit("library:media-updated", &game.id);
                     }
                 }
             }
@@ -80,13 +78,16 @@ pub async fn scan_launchers(app: AppHandle, state: State<'_, AppState>) -> AppRe
     Ok(report)
 }
 
-pub fn launch_game_core(
+pub async fn launch_game_core(
     app: &AppHandle,
     state: &AppState,
     game_id: &str,
     source_id: Option<String>,
     profile_id: Option<String>,
 ) -> AppResult<()> {
+    // A profile may wait for companion apps before launching. Guard all entry points.
+    static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _launch = STARTING.try_lock().map_err(|_| AppError::Launch("A game is already starting".into()))?;
     // Prevent double-starting an already running game
     if state.tracker.is_game_running(game_id) {
         return Err(AppError::Launch(
@@ -107,7 +108,12 @@ pub fn launch_game_core(
     };
 
     let launch_res: AppResult<()> = if let Some(ref prof) = profile {
+        if prof.game_id != game_id { return Err(AppError::InvalidInput("Profile belongs to another game".into())); }
         state.automation.run_pre_launch(game_id, prof);
+        if prof.delay_seconds > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(prof.delay_seconds.min(60) as u64)).await;
+            if state.tracker.is_game_running(game_id) { return Ok(()); }
+        }
         let res = if let Some(exe) = prof
             .executable_override
             .as_deref()
@@ -180,7 +186,7 @@ pub fn launch_game_core(
     hotkey::hide_floating_overlay(app);
 
     // Boost tracker cadence to 1s so the launched game & Discord RPC pick up almost instantly
-    state.tracker.notify_game_launched();
+    state.tracker.notify_game_launched(game_id);
 
     // Automatic hide-to-tray when launching a game (only if main window is currently visible)
     let settings = state.db.get_settings().unwrap_or_default();
@@ -192,14 +198,14 @@ pub fn launch_game_core(
 }
 
 #[tauri::command]
-pub fn launch_game(
+pub async fn launch_game(
     app: AppHandle,
     state: State<'_, AppState>,
     game_id: String,
     source_id: Option<String>,
     profile_id: Option<String>,
 ) -> AppResult<()> {
-    launch_game_core(&app, &state, &game_id, source_id, profile_id)
+    launch_game_core(&app, &state, &game_id, source_id, profile_id).await
 }
 
 #[tauri::command]
@@ -209,6 +215,9 @@ pub async fn stop_game(
     game_id: String,
 ) -> AppResult<usize> {
     let game = state.db.get_game(&game_id)?;
+    if game.sources.iter().any(|s| s.provider == "rom") {
+        return Err(AppError::InvalidInput("Close the game in the emulator to protect other running games".into()));
+    }
     let killed = tokio::task::spawn_blocking(move || tracker::stop_game_processes(&game))
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?;
@@ -222,7 +231,7 @@ pub async fn stop_game(
             .map(|g| g.iter().filter(|x| x.category == "game").count())
             .unwrap_or(0);
         state.discord.set_idle(count);
-        state.automation.run_post_exit(&game_id);
+        // The tracker finalizes the session and restores automation once.
     }
     Ok(killed)
 }
@@ -297,6 +306,9 @@ pub fn merge_games(
     primary_game_id: String,
     secondary_game_id: String,
 ) -> AppResult<Game> {
+    if state.tracker.is_game_running(&primary_game_id) || state.tracker.is_game_running(&secondary_game_id) {
+        return Err(AppError::InvalidInput("Close the running game before merging entries".into()));
+    }
     let g = state.db.merge_games(&primary_game_id, &secondary_game_id)?;
     state.media.remove_game_cache(&secondary_game_id);
     state.tracker.mark_targets_dirty();
@@ -312,6 +324,11 @@ pub fn set_primary_source(
     source_id: String,
 ) -> AppResult<Game> {
     state.db.set_primary_source(&game_id, &source_id)
+}
+
+#[tauri::command]
+pub fn get_store_extras(state: State<'_, AppState>, game_id: String) -> AppResult<Option<crate::media::StoreExtras>> {
+    Ok(state.media.store_extras(&state.db.get_game(&game_id)?))
 }
 
 #[tauri::command]
@@ -551,11 +568,8 @@ pub fn get_discord_rpc_status(state: State<'_, AppState>) -> DiscordRpcStatus {
 }
 
 #[tauri::command]
-pub fn reconnect_discord_rpc(state: State<'_, AppState>) -> DiscordRpcStatus {
-    state.discord.reconnect();
-    // Brief pause so the dedicated IPC thread can complete local named-pipe handshake
-    std::thread::sleep(std::time::Duration::from_millis(160));
-    state.discord.status()
+pub async fn reconnect_discord_rpc(state: State<'_, AppState>) -> AppResult<DiscordRpcStatus> {
+    state.discord.reconnect().await
 }
 
 #[tauri::command]
@@ -771,6 +785,13 @@ pub fn delete_launch_profile(state: State<'_, AppState>, profile_id: String) -> 
 // --- v1.1 Commands: Save Backups, Configs & Mod Managers ---
 
 #[tauri::command]
+pub async fn ludusavi_preview(state: State<'_, AppState>, game_id: String, path: String) -> AppResult<Vec<String>> {
+    let title = state.db.get_game(&game_id)?.title;
+    tokio::task::spawn_blocking(move || saves::ludusavi::import_preview(Path::new(&path), &title))
+        .await.map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
 pub fn detect_game_save_paths(
     state: State<'_, AppState>,
     game_id: String,
@@ -815,11 +836,21 @@ pub async fn create_save_snapshot(
 }
 
 #[tauri::command]
+pub async fn preview_snapshot(state: State<'_, AppState>, game_id: String, snapshot_id: String) -> AppResult<Vec<String>> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || saves::preview_snapshot(&db, &db.get_game(&game_id)?, &snapshot_id))
+        .await.map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
 pub async fn restore_save_snapshot(
     state: State<'_, AppState>,
     game_id: String,
     snapshot_id: String,
 ) -> AppResult<SaveSnapshot> {
+    if state.tracker.is_game_running(&game_id) {
+        return Err(AppError::InvalidInput("Close the game before restoring saves".into()));
+    }
     let db = state.db.clone();
     let data_dir = state.app_data_dir.clone();
     tokio::task::spawn_blocking(move || {

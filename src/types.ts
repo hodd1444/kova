@@ -18,7 +18,16 @@ export interface Tag {
   color: string;
 }
 
+export interface Journal {
+  rating: number;
+  review: string;
+  completions: string[];
+  sessionNotes: Record<string, string>;
+  milestones: string[];
+}
+
 export interface Game {
+  journal: Journal;
   id: string;
   title: string;
   sortTitle: string;
@@ -161,6 +170,7 @@ export interface LaunchProfile {
   workingDir: string | null;
   highPerformancePower: boolean;
   preLaunchApps: string[];
+  delaySeconds: number;
   closeCompanionOnExit: boolean;
   createdAt: number;
 }
@@ -176,6 +186,7 @@ export interface LaunchProfileInput {
   workingDir?: string | null;
   highPerformancePower: boolean;
   preLaunchApps: string[];
+  delaySeconds: number;
   closeCompanionOnExit: boolean;
 }
 
@@ -233,6 +244,8 @@ export interface AppSettings {
   discordRpcEnabled: boolean;
   discordRpcShowIdle: boolean;
   discordRpcShowPlaytime: boolean;
+  discordRpcShowSessions?: boolean;
+  discordRpcGameStats?: boolean;
   globalHotkeyEnabled: boolean;
   globalHotkey: string;
   soundsEnabled: boolean;
@@ -246,6 +259,8 @@ export interface AppSettings {
   checkUpdatesOnStartup: boolean;
   updateRepo: string | null;
   saveBackupDir: string | null;
+  backupIntervalHours?: number;
+  exitBackupMinMinutes?: number;
   steamgriddbApiKey: string | null;
   steamApiKey: string | null;
   steamId: string | null;
@@ -299,6 +314,7 @@ export interface StorageEntry {
 }
 
 export interface ManualGameInput {
+  emulated?: boolean;
   title: string;
   executablePath: string;
   launchArgs?: string | null;
@@ -309,6 +325,7 @@ export interface ManualGameInput {
 }
 
 export interface GameUpdateInput {
+  journal?: Journal;
   title?: string;
   status?: GameStatus;
   category?: GameCategory;
@@ -335,5 +352,5 @@ export interface SessionInput {
 }
 
 export type NavSection = "library" | "recent" | "software" | "analytics" | "toolbox" | "settings";
-export type SortOption = "recent" | "playtime" | "shortest" | "title" | "size" | "added";
+export type SortOption = "recent" | "playtime" | "shortest" | "title" | "size" | "added" | "least" | "oldest";
 export type ViewMode = "grid" | "list";

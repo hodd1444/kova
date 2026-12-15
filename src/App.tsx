@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useShallow } from "zustand/react/shallow";
@@ -8,19 +8,7 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { ShortcutBar } from "@/components/layout/ShortcutBar";
 import { LaunchSplash } from "@/components/layout/LaunchSplash";
 import { LibraryView } from "@/components/library/LibraryView";
-import { GameDetailView } from "@/components/detail/GameDetailView";
-import { AnalyticsView } from "@/components/analytics/AnalyticsView";
-import { ToolboxView } from "@/components/toolbox/ToolboxView";
-import { SettingsView } from "@/components/settings/SettingsView";
-import { CommandPalette } from "@/components/palette/CommandPalette";
 import { BulkActionBar } from "@/components/library/BulkActionBar";
-import { AddManualGameModal } from "@/components/modals/AddManualGameModal";
-import { MergeGameModal } from "@/components/modals/MergeGameModal";
-import { QuitGameModal } from "@/components/modals/QuitGameModal";
-import { UninstallGameModal } from "@/components/modals/UninstallGameModal";
-import { ShortcutsModal } from "@/components/modals/ShortcutsModal";
-import { OnboardingModal } from "@/components/onboarding/OnboardingModal";
-import { LaunchProfilesModal } from "@/components/modals/LaunchProfilesModal";
 import { ContextMenuHost } from "@/components/context/ContextMenu";
 import { useKeyboardNav } from "@/hooks/useKeyboardNav";
 import { api } from "@/lib/api";
@@ -28,6 +16,18 @@ import { playBackupSound } from "@/lib/sounds";
 import { useGameStore } from "@/store/useGameStore";
 import type { ActiveSessionInfo, SaveSnapshot, UpdateCheckResult } from "@/types";
 
+const AnalyticsView = lazy(() => import("@/components/analytics/AnalyticsView").then(m => ({ default: m.AnalyticsView })));
+const ToolboxView = lazy(() => import("@/components/toolbox/ToolboxView").then(m => ({ default: m.ToolboxView })));
+const SettingsView = lazy(() => import("@/components/settings/SettingsView").then(m => ({ default: m.SettingsView })));
+const GameDetailView = lazy(() => import("@/components/detail/GameDetailView").then(m => ({ default: m.GameDetailView })));
+const ShortcutsModal = lazy(() => import("@/components/modals/ShortcutsModal").then(m => ({ default: m.ShortcutsModal })));
+const AddManualGameModal = lazy(() => import("@/components/modals/AddManualGameModal").then(m => ({ default: m.AddManualGameModal })));
+const MergeGameModal = lazy(() => import("@/components/modals/MergeGameModal").then(m => ({ default: m.MergeGameModal })));
+const QuitGameModal = lazy(() => import("@/components/modals/QuitGameModal").then(m => ({ default: m.QuitGameModal })));
+const UninstallGameModal = lazy(() => import("@/components/modals/UninstallGameModal").then(m => ({ default: m.UninstallGameModal })));
+const LaunchProfilesModal = lazy(() => import("@/components/modals/LaunchProfilesModal").then(m => ({ default: m.LaunchProfilesModal })));
+const OnboardingModal = lazy(() => import("@/components/onboarding/OnboardingModal").then(m => ({ default: m.OnboardingModal })));
+const CommandPalette = lazy(() => import("@/components/palette/CommandPalette").then(m => ({ default: m.CommandPalette })));
 export default function App() {
   const {
     activeSection,
@@ -138,6 +138,9 @@ export default function App() {
       })
     );
     register(
+      listen<string>("saves:backup-error", (ev) => showToast(`Auto-backup failed — ${ev.payload}`, "error"))
+    );
+    register(
       listen<SaveSnapshot>("saves:snapshot-created", (ev) => {
         playBackupSound(Boolean(useGameStore.getState().settings?.soundsEnabled));
         showToast(`Auto-backed up saves for ${ev.payload.gameTitle ?? "game"}`, "success");
@@ -226,6 +229,7 @@ export default function App() {
 
         <main className="flex-1 min-w-0 min-h-0 relative overflow-hidden app-bg">
           <div key={viewKey} className="h-full w-full kova-view-enter">
+            <Suspense fallback={<div className="p-6 text-sm text-gray-400">Loading…</div>}>
             {selectedGameId ? (
               <GameDetailView gameId={selectedGameId} />
             ) : activeSection === "analytics" ? (
@@ -237,6 +241,7 @@ export default function App() {
             ) : (
               <LibraryView />
             )}
+            </Suspense>
           </div>
         </main>
       </div>
@@ -248,6 +253,7 @@ export default function App() {
         (activeSection === "library" ||
           activeSection === "recent" ||
           activeSection === "software") && <BulkActionBar />}
+      <Suspense fallback={null}>
       {commandPaletteOpen && <CommandPalette />}
       {shortcutsModalOpen && <ShortcutsModal />}
       {addManualModalOpen && <AddManualGameModal />}
@@ -256,6 +262,7 @@ export default function App() {
       {uninstallConfirmGameId && <UninstallGameModal />}
       {profilesModalGameId && <LaunchProfilesModal />}
       {onboardingOpen && <OnboardingModal />}
+      </Suspense>
       <ContextMenuHost />
 
       {/* Drag-and-Drop .exe / .lnk Import Overlay */}

@@ -1,3 +1,9 @@
+mod analytics;
+mod profiles;
+mod saves;
+mod sessions;
+mod settings;
+mod tags;
 use crate::error::{AppError, AppResult};
 use crate::models::{
     normalize_sort_title, AnalyticsSummary, AppSettings, BulkGamePatch, DailyActivity,
@@ -41,7 +47,10 @@ impl Database {
     }
 
     fn init_schema(&self) -> AppResult<()> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
@@ -90,6 +99,12 @@ impl Database {
                 install_dir         TEXT,
                 is_primary          INTEGER NOT NULL DEFAULT 1,
                 UNIQUE(provider, external_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_history (
+                source_id TEXT PRIMARY KEY REFERENCES game_sources(id) ON DELETE CASCADE,
+                imported_credit INTEGER NOT NULL,
+                last_played INTEGER
             );
 
             CREATE TABLE IF NOT EXISTS play_sessions (
@@ -173,6 +188,15 @@ impl Database {
                 cols.insert(c?);
             }
         }
+        if !conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('launch_profiles') WHERE name='delay_seconds')", [], |r| r.get::<_, bool>(0))? {
+            conn.execute("ALTER TABLE launch_profiles ADD COLUMN delay_seconds INTEGER NOT NULL DEFAULT 0", [])?;
+        }
+        if !cols.contains("journal_json") {
+            conn.execute(
+                "ALTER TABLE games ADD COLUMN journal_json TEXT NOT NULL DEFAULT '{}'",
+                [],
+            )?;
+        }
         if !cols.contains("category") {
             conn.execute(
                 "ALTER TABLE games ADD COLUMN category TEXT NOT NULL DEFAULT 'game'",
@@ -206,6 +230,12 @@ impl Database {
             [],
         );
 
+        // Preserve the imported timestamp where it can be distinguished from local sessions.
+        conn.execute("INSERT OR IGNORE INTO provider_history
+            SELECT s.id, g.imported_seconds,
+                CASE WHEN NOT EXISTS (SELECT 1 FROM play_sessions p WHERE p.game_id=g.id AND p.ended_at=g.last_played_at)
+                    THEN g.last_played_at END
+            FROM game_sources s JOIN games g ON g.id=s.game_id WHERE s.is_primary=1", [])?;
         Self::cleanup_services_and_reclassify(&conn)?;
         Ok(())
     }
@@ -254,7 +284,10 @@ impl Database {
     }
 
     pub fn list_games(&self, include_hidden: bool) -> AppResult<Vec<Game>> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         let sources_map = Self::load_all_sources(&conn)?;
         let tags_map = Self::load_all_game_tags(&conn)?;
 
@@ -264,7 +297,7 @@ impl Database {
                     imported_seconds, tracked_seconds, last_played_at, install_dir,
                     install_size_bytes, cover_path, hero_path, logo_path, accent_color,
                     description, developer, genres_json, notes_markdown, created_at, updated_at,
-                    hltb_main_hours, hltb_extra_hours, hltb_comp_hours, hltb_fetched_at
+                    hltb_main_hours, hltb_extra_hours, hltb_comp_hours, hltb_fetched_at, journal_json
              FROM games
              ORDER BY sort_title ASC"
         } else {
@@ -273,7 +306,7 @@ impl Database {
                     imported_seconds, tracked_seconds, last_played_at, install_dir,
                     install_size_bytes, cover_path, hero_path, logo_path, accent_color,
                     description, developer, genres_json, notes_markdown, created_at, updated_at,
-                    hltb_main_hours, hltb_extra_hours, hltb_comp_hours, hltb_fetched_at
+                    hltb_main_hours, hltb_extra_hours, hltb_comp_hours, hltb_fetched_at, journal_json
              FROM games
              WHERE is_hidden = 0
              ORDER BY sort_title ASC"
@@ -318,6 +351,7 @@ impl Database {
                 hltb_extra_hours: row.get(25)?,
                 hltb_comp_hours: row.get(26)?,
                 hltb_fetched_at: row.get(27)?,
+                journal: serde_json::from_str(&row.get::<_, String>(28)?).unwrap_or_default(),
             })
         })?;
 
@@ -329,7 +363,10 @@ impl Database {
     }
 
     pub fn get_game(&self, game_id: &str) -> AppResult<Game> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         Self::get_game_inner(&conn, game_id)
     }
 
@@ -340,7 +377,7 @@ impl Database {
                     imported_seconds, tracked_seconds, last_played_at, install_dir,
                     install_size_bytes, cover_path, hero_path, logo_path, accent_color,
                     description, developer, genres_json, notes_markdown, created_at, updated_at,
-                    hltb_main_hours, hltb_extra_hours, hltb_comp_hours, hltb_fetched_at
+                    hltb_main_hours, hltb_extra_hours, hltb_comp_hours, hltb_fetched_at, journal_json
              FROM games WHERE id = ?1",
         )?;
 
@@ -381,6 +418,7 @@ impl Database {
                     hltb_extra_hours: row.get(25)?,
                     hltb_comp_hours: row.get(26)?,
                     hltb_fetched_at: row.get(27)?,
+                    journal: serde_json::from_str(&row.get::<_, String>(28)?).unwrap_or_default(),
                     sources: Vec::new(),
                     tags: Vec::new(),
                 })
@@ -500,10 +538,48 @@ impl Database {
         Ok(out)
     }
 
+    pub fn reconcile_missing(&self, provider: &str, seen: &HashSet<String>) -> AppResult<()> {
+        // Only infer absence for a single source on a reachable drive. Scanners can
+        // return an empty list when the launcher itself is unavailable.
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        let mut stmt = conn.prepare(
+            "SELECT game_id, external_id, install_dir FROM game_sources s
+            WHERE provider=?1 AND install_dir IS NOT NULL AND
+            (SELECT COUNT(*) FROM game_sources WHERE game_id=s.game_id)=1",
+        )?;
+        let rows = stmt
+            .query_map([provider], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (id, external, dir) in rows {
+            let path = Path::new(&dir);
+            if !seen.contains(&external)
+                && path.is_absolute()
+                && path.parent().is_some_and(Path::is_dir)
+                && matches!(path.try_exists(), Ok(false))
+            {
+                conn.execute("UPDATE games SET is_installed=0 WHERE id=?1", [id])?;
+            }
+        }
+        Ok(())
+    }
+
     /// Upsert a discovered game from a launcher scanner.
     /// Returns `(game_id, is_new)`.
     pub fn upsert_discovered_game(&self, item: &DiscoveredGame) -> AppResult<(String, bool)> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let mut guard = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        let conn = guard.transaction()?;
         let now = Utc::now().timestamp();
 
         // Check if this (provider, external_id) already exists
@@ -534,13 +610,30 @@ impl Database {
                 ],
             )?;
 
-            // Update game installation state, install_dir, size, and imported playtime (never shrink imported_seconds)
+            // Credit only cumulative time beyond automatic sessions for this provider.
+            // A repeated scan, a delayed provider update or a manual session adds no duplicate time.
+            let (sid, previous, tracked): (String, i64, i64) = conn.query_row(
+                "SELECT s.id, COALESCE(h.imported_credit, 0),
+                 COALESCE((SELECT SUM(duration_seconds) FROM play_sessions
+                  WHERE game_id=s.game_id AND source_provider=s.provider AND is_manual=0),0)
+                 FROM game_sources s LEFT JOIN provider_history h ON s.id=h.source_id
+                 WHERE s.provider=?1 AND s.external_id=?2",
+                params![item.provider, item.external_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            let credit = previous.max(item.imported_seconds.unwrap_or(0).saturating_sub(tracked));
+            conn.execute(
+                "INSERT INTO provider_history VALUES(?1,?2,?3)
+                ON CONFLICT(source_id) DO UPDATE SET imported_credit=?2,
+                last_played=COALESCE(MAX(last_played,?3),last_played,?3)",
+                params![sid, credit, item.last_played_at],
+            )?;
             conn.execute(
                 "UPDATE games
                  SET is_installed = CASE WHEN ?1 = 1 THEN 1 ELSE is_installed END,
                      install_dir = COALESCE(?2, install_dir),
                      install_size_bytes = COALESCE(?3, install_size_bytes),
-                     imported_seconds = MAX(imported_seconds, COALESCE(?4, 0)),
+                     imported_seconds = imported_seconds + ?4,
                      last_played_at = CASE
                          WHEN ?5 IS NOT NULL AND (last_played_at IS NULL OR ?5 > last_played_at) THEN ?5
                          ELSE last_played_at
@@ -551,13 +644,14 @@ impl Database {
                     if item.is_installed { 1 } else { 0 },
                     item.install_dir,
                     item.install_size_bytes,
-                    item.imported_seconds,
+                    credit - previous,
                     item.last_played_at,
                     now,
                     game_id,
                 ],
             )?;
 
+            conn.commit()?;
             return Ok((game_id, false));
         }
 
@@ -616,6 +710,15 @@ impl Database {
             ],
         )?;
 
+        conn.execute(
+            "INSERT INTO provider_history VALUES(?1,?2,?3)",
+            params![
+                source_id,
+                item.imported_seconds.unwrap_or(0),
+                item.last_played_at
+            ],
+        )?;
+        conn.commit()?;
         Ok((game_id, true))
     }
 
@@ -637,7 +740,12 @@ impl Database {
                 .map(|p| p.to_string_lossy().to_string())
         });
 
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let install_dir = if input.emulated { None } else { install_dir };
+        let mut guard = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        let conn = guard.transaction()?;
         let now = Utc::now().timestamp();
         let game_id = Uuid::new_v4().to_string();
         let source_id = Uuid::new_v4().to_string();
@@ -667,7 +775,7 @@ impl Database {
         conn.execute(
             "INSERT INTO game_sources (
                 id, game_id, provider, external_id, executable_path, launch_args, install_dir, is_primary
-             ) VALUES (?1, ?2, 'manual', ?3, ?4, ?5, ?6, 1)",
+             ) VALUES (?1, ?2, ?7, ?3, ?4, ?5, ?6, 1)",
             params![
                 source_id,
                 game_id,
@@ -675,14 +783,18 @@ impl Database {
                 exe,
                 input.launch_args,
                 install_dir,
+                if input.emulated { "rom" } else { "manual" },
             ],
         )?;
-
-        Self::get_game_inner(&conn, &game_id)
+        conn.commit()?;
+        Self::get_game_inner(&guard, &game_id)
     }
 
     pub fn update_game(&self, game_id: &str, patch: &GameUpdateInput) -> AppResult<Game> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         let current = Self::get_game_inner(&conn, game_id)?;
         let now = Utc::now().timestamp();
 
@@ -716,7 +828,7 @@ impl Database {
                  exclude_from_tracking = ?5, is_favorite = ?6, is_hidden = ?7,
                  imported_seconds = ?8, notes_markdown = ?9, cover_path = ?10, hero_path = ?11,
                  accent_color = ?12, description = ?13, developer = ?14, genres_json = ?15,
-                 install_dir = ?16, install_size_bytes = ?17, updated_at = ?18
+                 install_dir = ?16, install_size_bytes = ?17, updated_at = ?18, journal_json = COALESCE(?20, journal_json)
              WHERE id = ?19",
             params![
                 title,
@@ -738,6 +850,7 @@ impl Database {
                 install_size_bytes,
                 now,
                 game_id,
+                patch.journal.as_ref().map(serde_json::to_string).transpose()?,
             ],
         )?;
 
@@ -757,7 +870,10 @@ impl Database {
         category_override: Option<&str>,
         exclude_override: Option<bool>,
     ) -> AppResult<()> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         let now = Utc::now().timestamp();
         let genres_json = genres.map(|g| serde_json::to_string(g).unwrap_or_else(|_| "[]".into()));
         let excl_int = exclude_override.map(|b| if b { 1i64 } else { 0i64 });
@@ -793,7 +909,10 @@ impl Database {
     }
 
     pub fn delete_game(&self, game_id: &str) -> AppResult<()> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         conn.execute("DELETE FROM games WHERE id = ?1", params![game_id])?;
         Ok(())
     }
@@ -801,9 +920,14 @@ impl Database {
     /// Merge `secondary_game_id` into `primary_game_id`, combining sources, sessions, tags, and playtime.
     pub fn merge_games(&self, primary_game_id: &str, secondary_game_id: &str) -> AppResult<Game> {
         if primary_game_id == secondary_game_id {
-            return Err(AppError::InvalidInput("Cannot merge a game with itself".into()));
+            return Err(AppError::InvalidInput(
+                "Cannot merge a game with itself".into(),
+            ));
         }
-        let mut conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         let tx = conn.transaction()?;
 
         let secondary = Self::get_game_inner(&tx, secondary_game_id)?;
@@ -831,42 +955,53 @@ impl Database {
             "UPDATE save_snapshots SET game_id = ?1 WHERE game_id = ?2",
             params![primary_game_id, secondary_game_id],
         )?;
-        // Preserve secondary save_config if primary has none, or merge save paths
-        let sec_save_cfg: Option<(String, i64, i64)> = tx
-            .query_row(
-                "SELECT paths_json, auto_backup_on_exit, max_snapshots FROM save_configs WHERE game_id = ?1",
-                params![secondary_game_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        if let Some((sec_paths_json, sec_auto, sec_max)) = sec_save_cfg {
-            let prim_paths_json: Option<String> = tx
-                .query_row(
-                    "SELECT paths_json FROM save_configs WHERE game_id = ?1",
-                    params![primary_game_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(p_json) = prim_paths_json {
-                let mut merged_paths: Vec<String> = serde_json::from_str(&p_json).unwrap_or_default();
-                let sec_paths: Vec<String> = serde_json::from_str(&sec_paths_json).unwrap_or_default();
-                for sp in sec_paths {
-                    if !merged_paths.iter().any(|p| p.eq_ignore_ascii_case(&sp)) {
-                        merged_paths.push(sp);
-                    }
+        let mut journal = _primary.journal;
+        let other = secondary.journal;
+        journal.completions.extend(other.completions);
+        journal.session_notes.extend(other.session_notes);
+        journal.milestones.extend(other.milestones);
+        if journal.rating == 0 {
+            journal.rating = other.rating;
+        }
+        if !other.review.is_empty() {
+            journal.review = format!("{}\n{}", journal.review, other.review)
+                .trim()
+                .to_owned();
+        }
+        tx.execute(
+            "UPDATE games SET journal_json=?1 WHERE id=?2",
+            params![serde_json::to_string(&journal)?, primary_game_id],
+        )?;
+        // Save configs have no updated_at column. Merge both path lists before cascade deletion.
+        for column in ["paths_json", "config_paths_json"] {
+            let paths = |id: &str| -> AppResult<Vec<String>> {
+                let json = tx
+                    .query_row(
+                        &format!("SELECT {column} FROM save_configs WHERE game_id=?1"),
+                        [id],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()?;
+                Ok(serde_json::from_str(json.as_deref().unwrap_or("[]"))?)
+            };
+            let mut merged = paths(primary_game_id)?;
+            for path in paths(secondary_game_id)? {
+                if !merged.iter().any(|p| p.eq_ignore_ascii_case(&path)) {
+                    merged.push(path);
                 }
-                let merged_json = serde_json::to_string(&merged_paths)?;
-                tx.execute(
-                    "UPDATE save_configs SET paths_json = ?1, updated_at = ?2 WHERE game_id = ?3",
-                    params![merged_json, now, primary_game_id],
-                )?;
-            } else {
-                tx.execute(
-                    "INSERT INTO save_configs (game_id, paths_json, auto_backup_on_exit, max_snapshots, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![primary_game_id, sec_paths_json, sec_auto, sec_max, now],
-                )?;
             }
+            tx.execute(
+                &format!(
+                    "INSERT INTO save_configs(game_id,{column},auto_backup_on_exit,max_snapshots)
+                SELECT ?1,?2,auto_backup_on_exit,max_snapshots FROM save_configs WHERE game_id=?3
+                ON CONFLICT(game_id) DO UPDATE SET {column}=?2"
+                ),
+                params![
+                    primary_game_id,
+                    serde_json::to_string(&merged)?,
+                    secondary_game_id
+                ],
+            )?;
         }
 
         tx.execute(
@@ -886,7 +1021,10 @@ impl Database {
             ],
         )?;
 
-        tx.execute("DELETE FROM games WHERE id = ?1", params![secondary_game_id])?;
+        tx.execute(
+            "DELETE FROM games WHERE id = ?1",
+            params![secondary_game_id],
+        )?;
         Self::recompute_tracked_seconds(&tx, primary_game_id)?;
 
         tx.commit()?;
@@ -894,7 +1032,10 @@ impl Database {
     }
 
     pub fn set_primary_source(&self, game_id: &str, source_id: &str) -> AppResult<Game> {
-        let mut conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         let tx = conn.transaction()?;
         let exists: i64 = tx.query_row(
             "SELECT COUNT(*) FROM game_sources WHERE id = ?1 AND game_id = ?2",
@@ -918,560 +1059,10 @@ impl Database {
         Self::get_game_inner(&conn, game_id)
     }
 
-    // --- Sessions ---
-
-    pub fn upsert_session(
-        &self,
-        session_id: &str,
-        game_id: &str,
-        source_provider: Option<&str>,
-        started_at: i64,
-        ended_at: i64,
-        duration_seconds: i64,
-        is_manual: bool,
-        detected_exe: Option<&str>,
-    ) -> AppResult<()> {
-        let mut conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let tx = conn.transaction()?;
-        tx.execute(
-            "INSERT INTO play_sessions (
-                id, game_id, source_provider, started_at, ended_at,
-                duration_seconds, is_manual, detected_exe
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(id) DO UPDATE SET
-                ended_at = excluded.ended_at,
-                duration_seconds = excluded.duration_seconds,
-                detected_exe = COALESCE(excluded.detected_exe, play_sessions.detected_exe)",
-            params![
-                session_id,
-                game_id,
-                source_provider,
-                started_at,
-                ended_at,
-                duration_seconds.max(0),
-                if is_manual { 1 } else { 0 },
-                detected_exe,
-            ],
-        )?;
-
-        Self::recompute_tracked_seconds(&tx, game_id)?;
-        tx.execute(
-            "UPDATE games
-             SET last_played_at = CASE
-                 WHEN last_played_at IS NULL OR ?1 > last_played_at THEN ?1
-                 ELSE last_played_at
-             END,
-             updated_at = ?2
-             WHERE id = ?3",
-            params![ended_at, Utc::now().timestamp(), game_id],
-        )?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    pub fn add_manual_session(&self, input: &SessionInput) -> AppResult<PlaySession> {
-        if input.duration_seconds <= 0 {
-            return Err(AppError::InvalidInput(
-                "Session duration must be greater than zero".into(),
-            ));
-        }
-        let id = Uuid::new_v4().to_string();
-        let ended_at = input.started_at + input.duration_seconds;
-        self.upsert_session(
-            &id,
-            &input.game_id,
-            input.source_provider.as_deref(),
-            input.started_at,
-            ended_at,
-            input.duration_seconds,
-            true,
-            None,
-        )?;
-        Ok(PlaySession {
-            id,
-            game_id: input.game_id.clone(),
-            game_title: None,
-            source_provider: input.source_provider.clone(),
-            started_at: input.started_at,
-            ended_at,
-            duration_seconds: input.duration_seconds,
-            is_manual: true,
-            detected_exe: None,
-        })
-    }
-
-    pub fn delete_session(&self, session_id: &str) -> AppResult<()> {
-        let mut conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let tx = conn.transaction()?;
-        let game_id: Option<String> = tx
-            .query_row(
-                "SELECT game_id FROM play_sessions WHERE id = ?1",
-                params![session_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(gid) = game_id {
-            tx.execute("DELETE FROM play_sessions WHERE id = ?1", params![session_id])?;
-            Self::recompute_tracked_seconds(&tx, &gid)?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    fn recompute_tracked_seconds(conn: &Connection, game_id: &str) -> AppResult<()> {
-        conn.execute(
-            "UPDATE games
-             SET tracked_seconds = COALESCE(
-                 (SELECT SUM(duration_seconds) FROM play_sessions WHERE game_id = ?1),
-                 0
-             )
-             WHERE id = ?1",
-            params![game_id],
-        )?;
-        Ok(())
-    }
-
-    pub fn list_sessions(&self, game_id: Option<&str>, limit: usize) -> AppResult<Vec<PlaySession>> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let mut out = Vec::new();
-        if let Some(gid) = game_id {
-            let mut stmt = conn.prepare(
-                "SELECT s.id, s.game_id, g.title, s.source_provider, s.started_at,
-                        s.ended_at, s.duration_seconds, s.is_manual, s.detected_exe
-                 FROM play_sessions s
-                 LEFT JOIN games g ON g.id = s.game_id
-                 WHERE s.game_id = ?1
-                 ORDER BY s.started_at DESC
-                 LIMIT ?2",
-            )?;
-            let rows = stmt.query_map(params![gid, limit as i64], |r| {
-                Ok(PlaySession {
-                    id: r.get(0)?,
-                    game_id: r.get(1)?,
-                    game_title: r.get(2)?,
-                    source_provider: r.get(3)?,
-                    started_at: r.get(4)?,
-                    ended_at: r.get(5)?,
-                    duration_seconds: r.get(6)?,
-                    is_manual: r.get::<_, i64>(7)? != 0,
-                    detected_exe: r.get(8)?,
-                })
-            })?;
-            for row in rows {
-                out.push(row?);
-            }
-        } else {
-            let mut stmt = conn.prepare(
-                "SELECT s.id, s.game_id, g.title, s.source_provider, s.started_at,
-                        s.ended_at, s.duration_seconds, s.is_manual, s.detected_exe
-                 FROM play_sessions s
-                 LEFT JOIN games g ON g.id = s.game_id
-                 ORDER BY s.started_at DESC
-                 LIMIT ?1",
-            )?;
-            let rows = stmt.query_map(params![limit as i64], |r| {
-                Ok(PlaySession {
-                    id: r.get(0)?,
-                    game_id: r.get(1)?,
-                    game_title: r.get(2)?,
-                    source_provider: r.get(3)?,
-                    started_at: r.get(4)?,
-                    ended_at: r.get(5)?,
-                    duration_seconds: r.get(6)?,
-                    is_manual: r.get::<_, i64>(7)? != 0,
-                    detected_exe: r.get(8)?,
-                })
-            })?;
-            for row in rows {
-                out.push(row?);
-            }
-        }
-        Ok(out)
-    }
-
-    // --- Tags ---
-
-    pub fn list_tags(&self) -> AppResult<Vec<Tag>> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let mut stmt = conn.prepare("SELECT id, name, color FROM tags ORDER BY name ASC")?;
-        let rows = stmt.query_map([], |r| {
-            Ok(Tag {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                color: r.get(2)?,
-            })
-        })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
-    }
-
-    pub fn create_tag(&self, name: &str, color: &str) -> AppResult<Tag> {
-        let trimmed = name.trim();
-        if trimmed.is_empty() {
-            return Err(AppError::InvalidInput("Tag name cannot be empty".into()));
-        }
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        if let Some(existing) = conn
-            .query_row(
-                "SELECT id, name, color FROM tags WHERE LOWER(name) = LOWER(?1)",
-                params![trimmed],
-                |r| {
-                    Ok(Tag {
-                        id: r.get(0)?,
-                        name: r.get(1)?,
-                        color: r.get(2)?,
-                    })
-                },
-            )
-            .optional()?
-        {
-            return Ok(existing);
-        }
-        let tag = Tag {
-            id: Uuid::new_v4().to_string(),
-            name: trimmed.to_string(),
-            color: color.to_string(),
-        };
-        conn.execute(
-            "INSERT INTO tags (id, name, color) VALUES (?1, ?2, ?3)",
-            params![tag.id, tag.name, tag.color],
-        )?;
-        Ok(tag)
-    }
-
-    pub fn delete_tag(&self, tag_id: &str) -> AppResult<()> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        conn.execute("DELETE FROM tags WHERE id = ?1", params![tag_id])?;
-        Ok(())
-    }
-
-    pub fn toggle_game_tag(&self, game_id: &str, tag_id: &str) -> AppResult<Game> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let exists: bool = conn
-            .query_row(
-                "SELECT 1 FROM game_tags WHERE game_id = ?1 AND tag_id = ?2",
-                params![game_id, tag_id],
-                |_| Ok(true),
-            )
-            .optional()?
-            .unwrap_or(false);
-
-        if exists {
-            conn.execute(
-                "DELETE FROM game_tags WHERE game_id = ?1 AND tag_id = ?2",
-                params![game_id, tag_id],
-            )?;
-        } else {
-            conn.execute(
-                "INSERT INTO game_tags (game_id, tag_id) VALUES (?1, ?2)",
-                params![game_id, tag_id],
-            )?;
-        }
-        Self::get_game_inner(&conn, game_id)
-    }
-
-    // --- Settings ---
-
-    pub fn get_settings(&self) -> AppResult<AppSettings> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let raw: Option<String> = conn
-            .query_row(
-                "SELECT value_json FROM settings WHERE key = 'app_settings'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?;
-        match raw {
-            Some(json) => match serde_json::from_str(&json) {
-                Ok(parsed) => Ok(parsed),
-                Err(err) => {
-                    tracing::warn!("Corrupt app_settings JSON; falling back to defaults: {err}");
-                    Ok(AppSettings::default())
-                }
-            },
-            None => Ok(AppSettings::default()),
-        }
-    }
-
-    pub fn save_settings(&self, settings: &AppSettings) -> AppResult<AppSettings> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let json = serde_json::to_string(settings)?;
-        conn.execute(
-            "INSERT INTO settings (key, value_json) VALUES ('app_settings', ?1)
-             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-            params![json],
-        )?;
-        Ok(settings.clone())
-    }
-
-    /// Stored in its own key so window move/resize never races with `app_settings` saves.
-    pub fn get_window_bounds(&self) -> AppResult<Option<(Option<i32>, Option<i32>, Option<u32>, Option<u32>, bool)>> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let raw: Option<String> = conn
-            .query_row(
-                "SELECT value_json FROM settings WHERE key = 'window_bounds'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(json) = raw {
-            if let Ok(bounds) = serde_json::from_str(&json) {
-                return Ok(Some(bounds));
-            }
-        }
-        Ok(None)
-    }
-
-    pub fn save_window_bounds(
-        &self,
-        bounds: (Option<i32>, Option<i32>, Option<u32>, Option<u32>, bool),
-    ) -> AppResult<()> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let json = serde_json::to_string(&bounds)?;
-        conn.execute(
-            "INSERT INTO settings (key, value_json) VALUES ('window_bounds', ?1)
-             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-            params![json],
-        )?;
-        Ok(())
-    }
-
-    // --- Analytics & Storage ---
-
-    pub fn get_analytics(&self, days: i64) -> AppResult<AnalyticsSummary> {
-        let days = days.clamp(7, 3650);
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let now = Utc::now().timestamp();
-        let week_ago = now - 7 * 86400;
-        let month_ago = now - 30 * 86400;
-        let window_start = now - days * 86400;
-
-        let (total_library_seconds, total_tracked_seconds): (i64, i64) = conn.query_row(
-            "SELECT COALESCE(SUM(imported_seconds + tracked_seconds), 0),
-                    COALESCE(SUM(tracked_seconds), 0)
-             FROM games WHERE is_hidden = 0",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-
-        let week_seconds: i64 = conn.query_row(
-            "SELECT COALESCE(SUM(duration_seconds), 0) FROM play_sessions WHERE started_at >= ?1",
-            params![week_ago],
-            |r| r.get(0),
-        )?;
-
-        let month_seconds: i64 = conn.query_row(
-            "SELECT COALESCE(SUM(duration_seconds), 0) FROM play_sessions WHERE started_at >= ?1",
-            params![month_ago],
-            |r| r.get(0),
-        )?;
-
-        let total_sessions: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM play_sessions",
-            [],
-            |r| r.get(0),
-        )?;
-
-        // Daily activity for heatmap + streaks
-        let mut daily_map: HashMap<String, (i64, i64)> = HashMap::new();
-        let mut all_active_dates: HashSet<NaiveDate> = HashSet::new();
-        {
-            let mut stmt = conn.prepare(
-                "SELECT started_at, duration_seconds FROM play_sessions ORDER BY started_at ASC",
-            )?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
-            for row in rows {
-                let (ts, dur) = row?;
-                if let Some(dt) = Local.timestamp_opt(ts, 0).earliest() {
-                    let date = dt.date_naive();
-                    all_active_dates.insert(date);
-                    if ts >= window_start {
-                        let key = date.format("%Y-%m-%d").to_string();
-                        let entry = daily_map.entry(key).or_insert((0, 0));
-                        entry.0 += dur;
-                        entry.1 += 1;
-                    }
-                }
-            }
-        }
-
-        let today = Local::now().date_naive();
-        let mut daily_activity = Vec::with_capacity(days as usize);
-        for offset in (0..days).rev() {
-            let d = today - Duration::days(offset);
-            let key = d.format("%Y-%m-%d").to_string();
-            let (secs, cnt) = daily_map.get(&key).copied().unwrap_or((0, 0));
-            daily_activity.push(DailyActivity {
-                date: key,
-                seconds: secs,
-                session_count: cnt,
-            });
-        }
-
-        // Compute current and longest streaks
-        let mut current_streak_days: i64 = 0;
-        let mut cursor = today;
-        if !all_active_dates.contains(&cursor) {
-            cursor = today - Duration::days(1);
-        }
-        while all_active_dates.contains(&cursor) {
-            current_streak_days += 1;
-            cursor -= Duration::days(1);
-        }
-
-        let mut sorted_dates: Vec<NaiveDate> = all_active_dates.into_iter().collect();
-        sorted_dates.sort();
-        let mut longest_streak_days: i64 = 0;
-        let mut run: i64 = 0;
-        let mut prev: Option<NaiveDate> = None;
-        for d in sorted_dates {
-            if let Some(p) = prev {
-                if d == p + Duration::days(1) {
-                    run += 1;
-                } else {
-                    run = 1;
-                }
-            } else {
-                run = 1;
-            }
-            if run > longest_streak_days {
-                longest_streak_days = run;
-            }
-            prev = Some(d);
-        }
-
-        // Provider breakdown (by primary source)
-        let mut provider_breakdown = Vec::new();
-        {
-            let mut stmt = conn.prepare(
-                "SELECT COALESCE(gs.provider, 'manual') AS prov,
-                        COUNT(DISTINCT g.id) AS cnt,
-                        COALESCE(SUM(g.imported_seconds + g.tracked_seconds), 0) AS total
-                 FROM games g
-                 LEFT JOIN game_sources gs ON gs.game_id = g.id AND gs.is_primary = 1
-                 WHERE g.is_hidden = 0
-                 GROUP BY prov
-                 ORDER BY total DESC, cnt DESC",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                Ok(ProviderBreakdown {
-                    provider: r.get(0)?,
-                    game_count: r.get(1)?,
-                    total_seconds: r.get(2)?,
-                })
-            })?;
-            for r in rows {
-                provider_breakdown.push(r?);
-            }
-        }
-
-        // Top games
-        let mut top_games = Vec::new();
-        {
-            let mut stmt = conn.prepare(
-                "SELECT g.id, g.title, (g.imported_seconds + g.tracked_seconds) AS total,
-                        g.accent_color, g.cover_path, gs.provider
-                 FROM games g
-                 LEFT JOIN game_sources gs ON gs.game_id = g.id AND gs.is_primary = 1
-                 WHERE g.is_hidden = 0 AND (g.imported_seconds + g.tracked_seconds) > 0
-                 ORDER BY total DESC
-                 LIMIT 10",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                Ok(TopGameStat {
-                    game_id: r.get(0)?,
-                    title: r.get(1)?,
-                    total_seconds: r.get(2)?,
-                    accent_color: r.get(3)?,
-                    cover_path: r.get(4)?,
-                    provider: r.get(5)?,
-                })
-            })?;
-            for r in rows {
-                top_games.push(r?);
-            }
-        }
-
-        // Status counts
-        let mut status_counts = Vec::new();
-        {
-            let mut stmt = conn.prepare(
-                "SELECT status, COUNT(*) FROM games WHERE is_hidden = 0 GROUP BY status",
-            )?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
-            for r in rows {
-                status_counts.push(r?);
-            }
-        }
-
-        Ok(AnalyticsSummary {
-            total_library_seconds,
-            total_tracked_seconds,
-            week_seconds,
-            month_seconds,
-            total_sessions,
-            current_streak_days,
-            longest_streak_days,
-            daily_activity,
-            provider_breakdown,
-            top_games,
-            status_counts,
-        })
-    }
-
-    pub fn list_storage_entries(&self) -> AppResult<Vec<StorageEntry>> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let mut stmt = conn.prepare(
-            "SELECT g.id, g.title, g.install_dir, COALESCE(g.install_size_bytes, 0),
-                    g.last_played_at, (g.imported_seconds + g.tracked_seconds), gs.provider,
-                    g.category
-             FROM games g
-             LEFT JOIN game_sources gs ON gs.game_id = g.id AND gs.is_primary = 1
-             WHERE g.is_hidden = 0 AND g.is_installed = 1 AND g.install_dir IS NOT NULL
-             ORDER BY COALESCE(g.install_size_bytes, 0) DESC, g.sort_title ASC",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            let install_dir: String = r.get(2)?;
-            let drive = install_dir
-                .chars()
-                .take(2)
-                .collect::<String>()
-                .to_uppercase();
-            Ok(StorageEntry {
-                game_id: r.get(0)?,
-                title: r.get(1)?,
-                install_dir,
-                drive: if drive.ends_with(':') { drive } else { "OTHER".into() },
-                size_bytes: r.get(3)?,
-                last_played_at: r.get(4)?,
-                total_seconds: r.get(5)?,
-                provider: r.get(6)?,
-                category: r.get(7)?,
-            })
-        })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
-    }
-
-    pub fn set_install_size(&self, game_id: &str, size_bytes: i64) -> AppResult<()> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        conn.execute(
-            "UPDATE games SET install_size_bytes = ?1, updated_at = ?2 WHERE id = ?3",
-            params![size_bytes, Utc::now().timestamp(), game_id],
-        )?;
-        Ok(())
-    }
-
     pub fn recent_games(&self, limit: usize) -> AppResult<Vec<Game>> {
         let mut games = self.list_games(false)?;
         games.retain(|g| g.last_played_at.is_some());
-        games.sort_by(|a, b| b.last_played_at.cmp(&a.last_played_at));
+        games.sort_by_key(|g| std::cmp::Reverse(g.last_played_at));
         games.truncate(limit);
         Ok(games)
     }
@@ -1482,11 +1073,18 @@ impl Database {
         Ok(all)
     }
 
-    pub fn bulk_update_games(&self, game_ids: &[String], patch: &BulkGamePatch) -> AppResult<usize> {
+    pub fn bulk_update_games(
+        &self,
+        game_ids: &[String],
+        patch: &BulkGamePatch,
+    ) -> AppResult<usize> {
         if game_ids.is_empty() {
             return Ok(0);
         }
-        let mut conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         let tx = conn.transaction()?;
         let now = Utc::now().timestamp();
         let mut count = 0usize;
@@ -1538,334 +1136,25 @@ impl Database {
         Ok(count)
     }
 
-    // --- Launch Profiles ---
-
-    pub fn list_launch_profiles(&self, game_id: &str) -> AppResult<Vec<LaunchProfile>> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let mut stmt = conn.prepare(
-            "SELECT id, game_id, name, is_default, source_id, executable_override,
-                    launch_args, working_dir, high_performance_power, pre_launch_apps_json,
-                    close_companion_on_exit, created_at
-             FROM launch_profiles
-             WHERE game_id = ?1
-             ORDER BY is_default DESC, created_at ASC",
-        )?;
-        let rows = stmt.query_map(params![game_id], |r| {
-            let apps_json: String = r.get(9)?;
-            let pre_launch_apps: Vec<String> = serde_json::from_str(&apps_json).unwrap_or_default();
-            Ok(LaunchProfile {
-                id: r.get(0)?,
-                game_id: r.get(1)?,
-                name: r.get(2)?,
-                is_default: r.get::<_, i64>(3)? != 0,
-                source_id: r.get(4)?,
-                executable_override: r.get(5)?,
-                launch_args: r.get(6)?,
-                working_dir: r.get(7)?,
-                high_performance_power: r.get::<_, i64>(8)? != 0,
-                pre_launch_apps,
-                close_companion_on_exit: r.get::<_, i64>(10)? != 0,
-                created_at: r.get(11)?,
-            })
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row?);
-        }
-        Ok(out)
-    }
-
-    pub fn get_launch_profile(&self, profile_id: &str) -> AppResult<LaunchProfile> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        conn.query_row(
-            "SELECT id, game_id, name, is_default, source_id, executable_override,
-                    launch_args, working_dir, high_performance_power, pre_launch_apps_json,
-                    close_companion_on_exit, created_at
-             FROM launch_profiles WHERE id = ?1",
-            params![profile_id],
-            |r| {
-                let apps_json: String = r.get(9)?;
-                let pre_launch_apps: Vec<String> =
-                    serde_json::from_str(&apps_json).unwrap_or_default();
-                Ok(LaunchProfile {
-                    id: r.get(0)?,
-                    game_id: r.get(1)?,
-                    name: r.get(2)?,
-                    is_default: r.get::<_, i64>(3)? != 0,
-                    source_id: r.get(4)?,
-                    executable_override: r.get(5)?,
-                    launch_args: r.get(6)?,
-                    working_dir: r.get(7)?,
-                    high_performance_power: r.get::<_, i64>(8)? != 0,
-                    pre_launch_apps,
-                    close_companion_on_exit: r.get::<_, i64>(10)? != 0,
-                    created_at: r.get(11)?,
-                })
-            },
-        )
-        .optional()?
-        .ok_or_else(|| AppError::NotFound(format!("Launch profile {profile_id}")))
-    }
-
-    pub fn upsert_launch_profile(&self, input: &LaunchProfileInput) -> AppResult<LaunchProfile> {
-        let name = input.name.trim();
-        if name.is_empty() {
-            return Err(AppError::InvalidInput("Profile name cannot be empty".into()));
-        }
-        let mut conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let tx = conn.transaction()?;
-        let id = input
-            .id
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let now = Utc::now().timestamp();
-        let apps_json = serde_json::to_string(&input.pre_launch_apps)?;
-
-        if input.is_default {
-            tx.execute(
-                "UPDATE launch_profiles SET is_default = 0 WHERE game_id = ?1",
-                params![input.game_id],
-            )?;
-        }
-
-        tx.execute(
-            "INSERT INTO launch_profiles (
-                id, game_id, name, is_default, source_id, executable_override,
-                launch_args, working_dir, high_performance_power, pre_launch_apps_json,
-                close_companion_on_exit, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-             ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                is_default = excluded.is_default,
-                source_id = excluded.source_id,
-                executable_override = excluded.executable_override,
-                launch_args = excluded.launch_args,
-                working_dir = excluded.working_dir,
-                high_performance_power = excluded.high_performance_power,
-                pre_launch_apps_json = excluded.pre_launch_apps_json,
-                close_companion_on_exit = excluded.close_companion_on_exit",
-            params![
-                id,
-                input.game_id,
-                name,
-                if input.is_default { 1 } else { 0 },
-                input.source_id,
-                input.executable_override,
-                input.launch_args,
-                input.working_dir,
-                if input.high_performance_power { 1 } else { 0 },
-                apps_json,
-                if input.close_companion_on_exit { 1 } else { 0 },
-                now,
-            ],
-        )?;
-        tx.commit()?;
-        drop(conn);
-        self.get_launch_profile(&id)
-    }
-
-    pub fn delete_launch_profile(&self, profile_id: &str) -> AppResult<()> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        conn.execute("DELETE FROM launch_profiles WHERE id = ?1", params![profile_id])?;
-        Ok(())
-    }
-
-    // --- Save Configs & Snapshots ---
-
-    pub fn get_save_config(&self, game_id: &str) -> AppResult<SaveConfig> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let row = conn
-            .query_row(
-                "SELECT paths_json, config_paths_json, auto_backup_on_exit, max_snapshots
-                 FROM save_configs WHERE game_id = ?1",
-                params![game_id],
-                |r| {
-                    let paths_json: String = r.get(0)?;
-                    let cfg_json: String = r.get(1)?;
-                    Ok(SaveConfig {
-                        game_id: game_id.to_string(),
-                        paths: serde_json::from_str(&paths_json).unwrap_or_default(),
-                        config_paths: serde_json::from_str(&cfg_json).unwrap_or_default(),
-                        auto_backup_on_exit: r.get::<_, i64>(2)? != 0,
-                        max_snapshots: r.get::<_, i64>(3)?.max(1) as u32,
-                    })
-                },
-            )
-            .optional()?;
-        Ok(row.unwrap_or_else(|| SaveConfig {
-            game_id: game_id.to_string(),
-            paths: Vec::new(),
-            config_paths: Vec::new(),
-            auto_backup_on_exit: false,
-            max_snapshots: 10,
-        }))
-    }
-
-    pub fn upsert_save_config(&self, cfg: &SaveConfig) -> AppResult<SaveConfig> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let paths_json = serde_json::to_string(&cfg.paths)?;
-        let cfg_json = serde_json::to_string(&cfg.config_paths)?;
-        conn.execute(
-            "INSERT INTO save_configs (game_id, paths_json, config_paths_json, auto_backup_on_exit, max_snapshots)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(game_id) DO UPDATE SET
-                paths_json = excluded.paths_json,
-                config_paths_json = excluded.config_paths_json,
-                auto_backup_on_exit = excluded.auto_backup_on_exit,
-                max_snapshots = excluded.max_snapshots",
-            params![
-                cfg.game_id,
-                paths_json,
-                cfg_json,
-                if cfg.auto_backup_on_exit { 1 } else { 0 },
-                cfg.max_snapshots.max(1) as i64,
-            ],
-        )?;
-        Ok(cfg.clone())
-    }
-
-    pub fn list_save_snapshots(&self, game_id: Option<&str>) -> AppResult<Vec<SaveSnapshot>> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let mut out = Vec::new();
-        if let Some(gid) = game_id {
-            let mut stmt = conn.prepare(
-                "SELECT s.id, s.game_id, g.title, s.label, s.file_path, s.size_bytes,
-                        s.is_auto, s.is_pinned, s.created_at
-                 FROM save_snapshots s
-                 LEFT JOIN games g ON g.id = s.game_id
-                 WHERE s.game_id = ?1
-                 ORDER BY s.is_pinned DESC, s.created_at DESC",
-            )?;
-            let rows = stmt.query_map(params![gid], |r| {
-                Ok(SaveSnapshot {
-                    id: r.get(0)?,
-                    game_id: r.get(1)?,
-                    game_title: r.get(2)?,
-                    label: r.get(3)?,
-                    file_path: r.get(4)?,
-                    size_bytes: r.get(5)?,
-                    is_auto: r.get::<_, i64>(6)? != 0,
-                    is_pinned: r.get::<_, i64>(7)? != 0,
-                    created_at: r.get(8)?,
-                })
-            })?;
-            for row in rows {
-                out.push(row?);
-            }
-        } else {
-            let mut stmt = conn.prepare(
-                "SELECT s.id, s.game_id, g.title, s.label, s.file_path, s.size_bytes,
-                        s.is_auto, s.is_pinned, s.created_at
-                 FROM save_snapshots s
-                 LEFT JOIN games g ON g.id = s.game_id
-                 ORDER BY s.created_at DESC
-                 LIMIT 100",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                Ok(SaveSnapshot {
-                    id: r.get(0)?,
-                    game_id: r.get(1)?,
-                    game_title: r.get(2)?,
-                    label: r.get(3)?,
-                    file_path: r.get(4)?,
-                    size_bytes: r.get(5)?,
-                    is_auto: r.get::<_, i64>(6)? != 0,
-                    is_pinned: r.get::<_, i64>(7)? != 0,
-                    created_at: r.get(8)?,
-                })
-            })?;
-            for row in rows {
-                out.push(row?);
-            }
-        }
-        Ok(out)
-    }
-
-    pub fn insert_save_snapshot(&self, snap: &SaveSnapshot) -> AppResult<()> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        conn.execute(
-            "INSERT INTO save_snapshots (id, game_id, label, file_path, size_bytes, is_auto, is_pinned, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                snap.id,
-                snap.game_id,
-                snap.label,
-                snap.file_path,
-                snap.size_bytes,
-                if snap.is_auto { 1 } else { 0 },
-                if snap.is_pinned { 1 } else { 0 },
-                snap.created_at,
-            ],
-        )?;
-        Ok(())
-    }
-
-    pub fn get_save_snapshot(&self, snapshot_id: &str) -> AppResult<SaveSnapshot> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        conn.query_row(
-            "SELECT s.id, s.game_id, g.title, s.label, s.file_path, s.size_bytes,
-                    s.is_auto, s.is_pinned, s.created_at
-             FROM save_snapshots s
-             LEFT JOIN games g ON g.id = s.game_id
-             WHERE s.id = ?1",
-            params![snapshot_id],
-            |r| {
-                Ok(SaveSnapshot {
-                    id: r.get(0)?,
-                    game_id: r.get(1)?,
-                    game_title: r.get(2)?,
-                    label: r.get(3)?,
-                    file_path: r.get(4)?,
-                    size_bytes: r.get(5)?,
-                    is_auto: r.get::<_, i64>(6)? != 0,
-                    is_pinned: r.get::<_, i64>(7)? != 0,
-                    created_at: r.get(8)?,
-                })
-            },
-        )
-        .optional()?
-        .ok_or_else(|| AppError::NotFound(format!("Snapshot {snapshot_id}")))
-    }
-
-    pub fn toggle_pin_snapshot(&self, snapshot_id: &str) -> AppResult<SaveSnapshot> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        conn.execute(
-            "UPDATE save_snapshots SET is_pinned = CASE WHEN is_pinned = 0 THEN 1 ELSE 0 END WHERE id = ?1",
-            params![snapshot_id],
-        )?;
-        drop(conn);
-        self.get_save_snapshot(snapshot_id)
-    }
-
-    pub fn delete_save_snapshot(&self, snapshot_id: &str) -> AppResult<Option<String>> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-        let file_path: Option<String> = conn
-            .query_row(
-                "SELECT file_path FROM save_snapshots WHERE id = ?1",
-                params![snapshot_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        conn.execute("DELETE FROM save_snapshots WHERE id = ?1", params![snapshot_id])?;
-        Ok(file_path)
-    }
-
     /// Crash-safe SQLite database export using `VACUUM INTO` via a temporary file + atomic rename.
     pub fn vacuum_into(&self, dest: &Path) -> AppResult<()> {
-        let tmp_dest = dest.with_extension("db.tmp");
-        if tmp_dest.exists() {
-            let _ = std::fs::remove_file(&tmp_dest);
-        }
+        let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+        let tmp = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
         {
-            let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
-            let tmp_str = tmp_dest.to_string_lossy().to_string();
-            conn.execute("VACUUM INTO ?1", params![tmp_str])?;
+            let conn = self
+                .conn
+                .lock()
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+            if let Some(live) = conn.path() {
+                if dest.exists() && Path::new(live).canonicalize()? == dest.canonicalize()? {
+                    return Err(AppError::InvalidInput(
+                        "Choose a different file from the active database".into(),
+                    ));
+                }
+            }
+            conn.execute("VACUUM INTO ?1", params![tmp.to_string_lossy()])?;
         }
-        if dest.exists() {
-            let _ = std::fs::remove_file(dest);
-        }
-        std::fs::rename(&tmp_dest, dest)?;
+        tmp.persist(dest).map_err(|e| AppError::Io(e.error))?;
         Ok(())
     }
 
@@ -1877,7 +1166,10 @@ impl Database {
         comp_hours: Option<f64>,
     ) -> AppResult<Game> {
         let now = Utc::now().timestamp();
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         conn.execute(
             "UPDATE games
              SET hltb_main_hours = ?1, hltb_extra_hours = ?2, hltb_comp_hours = ?3,
@@ -1892,7 +1184,10 @@ impl Database {
     /// and "Last Played" reflect the launch right away without waiting for session exit.
     pub fn touch_last_played(&self, game_id: &str) -> AppResult<()> {
         let now = Utc::now().timestamp();
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         conn.execute(
             "UPDATE games SET last_played_at = ?1, updated_at = ?1 WHERE id = ?2",
             params![now, game_id],
@@ -1903,7 +1198,10 @@ impl Database {
     /// Clears cached cover/hero/logo file references after clearing the media cache directory.
     /// Playtime, sessions, notes, saves, and tags remain completely untouched.
     pub fn clear_media_paths(&self) -> AppResult<()> {
-        let conn = self.conn.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         conn.execute(
             "UPDATE games SET cover_path = NULL, hero_path = NULL, logo_path = NULL",
             [],
@@ -1915,6 +1213,80 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installation_reconciliation_requires_reachable_parent() {
+        let db = Database::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut item = DiscoveredGame {
+            provider: "gog".into(),
+            external_id: "1".into(),
+            title: "Test RPG".into(),
+            install_dir: Some(dir.path().join("offline/game").display().to_string()),
+            executable_path: None,
+            launch_uri: None,
+            launch_args: None,
+            install_size_bytes: None,
+            imported_seconds: None,
+            last_played_at: None,
+            is_installed: true,
+        };
+        let (id, _) = db.upsert_discovered_game(&item).unwrap();
+        db.reconcile_missing("gog", &HashSet::new()).unwrap();
+        assert!(db.get_game(&id).unwrap().is_installed);
+        item.install_dir = Some(dir.path().join("game").display().to_string());
+        db.upsert_discovered_game(&item).unwrap();
+        db.reconcile_missing("gog", &HashSet::new()).unwrap();
+        assert!(!db.get_game(&id).unwrap().is_installed);
+    }
+
+    #[test]
+    fn backup_replaces_only_the_requested_destination() {
+        let tmp = tempfile::tempdir().unwrap();
+        let live = tmp.path().join("live.db");
+        let target = tmp.path().join("copy.db");
+        let db = Database::open(&live).unwrap();
+        db.create_tag("Backed up", "#fff").unwrap();
+        assert!(db.vacuum_into(&live).is_err());
+        std::fs::write(&target, b"old backup").unwrap();
+        db.vacuum_into(&target).unwrap();
+        assert_eq!(
+            Database::open(&target).unwrap().list_tags().unwrap().len(),
+            1
+        );
+    }
+
+    #[test]
+    fn cumulative_playtime_and_deleted_recency() {
+        let db = Database::open_in_memory().unwrap();
+        let mut item = DiscoveredGame {
+            provider: "steam".into(),
+            external_id: "42".into(),
+            title: "Test RPG".into(),
+            install_dir: None,
+            executable_path: None,
+            launch_uri: None,
+            launch_args: None,
+            install_size_bytes: None,
+            imported_seconds: Some(36000),
+            last_played_at: Some(50),
+            is_installed: true,
+        };
+        let (id, _) = db.upsert_discovered_game(&item).unwrap();
+        db.upsert_session("s", &id, Some("steam"), 100, 3700, 3600, false, None)
+            .unwrap();
+        assert_eq!(db.session_stats(&id).unwrap(), (1, 60));
+        item.imported_seconds = Some(39600);
+        for _ in 0..2 {
+            db.upsert_discovered_game(&item).unwrap();
+        }
+        assert_eq!(db.get_game(&id).unwrap().total_seconds, 39600);
+        item.imported_seconds = Some(40200);
+        db.upsert_discovered_game(&item).unwrap();
+        assert_eq!(db.get_game(&id).unwrap().total_seconds, 40200);
+        db.delete_session("s").unwrap();
+        assert_eq!(db.get_game(&id).unwrap().last_played_at, Some(50));
+    }
 
     #[test]
     fn test_upsert_merge_and_sessions() {
@@ -1964,9 +1336,21 @@ mod tests {
         })
         .unwrap();
 
+        let mut cfg = db.get_save_config(&g2).unwrap();
+        cfg.paths.push("slot".into());
+        cfg.config_paths.push("config".into());
+        db.upsert_save_config(&cfg).unwrap();
+        let patch: GameUpdateInput = serde_json::from_str(r#"{"journal":{"rating":4}}"#).unwrap();
+        db.update_game(&g2, &patch).unwrap();
         // Merge g2 into g1
         let merged = db.merge_games(&g1, &g2).unwrap();
         assert_eq!(merged.sources.len(), 2);
+        assert_eq!(merged.journal.rating, 4);
+        assert_eq!(
+            db.get_save_config(&g1).unwrap().config_paths,
+            vec!["config"]
+        );
+        assert_eq!(db.get_save_config(&g1).unwrap().paths, vec!["slot"]);
         assert_eq!(merged.imported_seconds, 36000 + 7200);
         assert_eq!(merged.tracked_seconds, 1800);
         assert_eq!(merged.total_seconds, 36000 + 7200 + 1800);
@@ -1982,6 +1366,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let game = db
             .add_manual_game(&ManualGameInput {
+                emulated: false,
                 title: "The Witcher 3".into(),
                 executable_path: "D:\\Games\\W3\\witcher3.exe".into(),
                 launch_args: None,
@@ -1993,6 +1378,16 @@ mod tests {
             .unwrap();
         assert_eq!(game.sort_title, "witcher 3");
 
+        let profile: LaunchProfileInput = serde_json::from_value(serde_json::json!({
+            "name":"Test", "gameId":game.id, "isDefault":true, "highPerformancePower":false,
+            "preLaunchApps":[], "delaySeconds":5, "closeCompanionOnExit":false
+        }))
+        .unwrap();
+        db.upsert_launch_profile(&profile).unwrap();
+        assert_eq!(
+            db.list_launch_profiles(&game.id).unwrap()[0].delay_seconds,
+            5
+        );
         let tag = db.create_tag("RPG", "#F59E0B").unwrap();
         let tagged = db.toggle_game_tag(&game.id, &tag.id).unwrap();
         assert_eq!(tagged.tags.len(), 1);
