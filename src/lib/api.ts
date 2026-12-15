@@ -167,6 +167,8 @@ export const api = {
     invoke<void>("open_game_from_overlay", { gameId }),
   getHotkeyStatus: () =>
     invoke<{ enabled: boolean; shortcut: string; registered: boolean }>("get_hotkey_status"),
+  setHotkeyRecording: (recording: boolean) =>
+    invoke<void>("set_hotkey_recording", { recording }),
   batchFetchMissingHltb: () => invoke<number>("batch_fetch_missing_hltb"),
 };
 

@@ -27,6 +27,12 @@ const OP_FRAME: u32 = 1;
 const OP_CLOSE: u32 = 2;
 const MAX_FRAME_BYTES: usize = 65_536;
 const RETRY_INTERVAL_SECS: u64 = 5;
+/// Quick follow-up re-assertion right after a game launches so Kova's Rich Presence stays on top
+/// after Discord's built-in game detector or the game's own RPC finishes initializing.
+const INITIAL_REASSERT_SECS: u64 = 6;
+/// Periodic keep-alive refresh while actively playing (respects Discord's 15s IPC rate limit,
+/// keeps Kova's presence from being overridden by other games, and detects Discord restarts).
+const ACTIVE_REFRESH_SECS: u64 = 15;
 
 #[derive(Debug, Clone)]
 pub struct PresenceGame {
@@ -159,17 +165,32 @@ fn worker_loop(
     let mut pipe: Option<IpcPipe> = None;
     let mut current_game: Option<PresenceGame> = None;
     let mut needs_retry = false;
+    let mut pending_initial_reassert = false;
 
     if cfg.enabled && cfg.show_idle {
         needs_retry = apply_presence(&cfg, &current_game, library_count, &mut pipe, &status);
     }
 
     loop {
-        let next_cmd = if needs_retry {
-            match rx.recv_timeout(Duration::from_secs(RETRY_INTERVAL_SECS)) {
+        let wait_secs = if needs_retry {
+            Some(RETRY_INTERVAL_SECS)
+        } else if cfg.enabled && current_game.is_some() {
+            Some(if pending_initial_reassert {
+                INITIAL_REASSERT_SECS
+            } else {
+                ACTIVE_REFRESH_SECS
+            })
+        } else {
+            None
+        };
+
+        let next_cmd = if let Some(secs) = wait_secs {
+            match rx.recv_timeout(Duration::from_secs(secs)) {
                 Ok(cmd) => Some(cmd),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    // Discord wasn't running earlier — retry connecting automatically
+                    pending_initial_reassert = false;
+                    // Re-assert active game presence (prevents other games / Discord's built-in
+                    // game detector from overriding Kova's status, and recovers if Discord restarted)
                     needs_retry =
                         apply_presence(&cfg, &current_game, library_count, &mut pipe, &status);
                     continue;
@@ -195,6 +216,7 @@ fn worker_loop(
             RpcCommand::UpdateSettings(new_cfg) => {
                 cfg = new_cfg;
                 if !cfg.enabled {
+                    pending_initial_reassert = false;
                     if let Some(mut p) = pipe.take() {
                         let _ = send_clear_activity(&mut p);
                         let _ = p.close();
@@ -205,6 +227,7 @@ fn worker_loop(
             }
             RpcCommand::SetPlaying(game) => {
                 current_game = Some(game);
+                pending_initial_reassert = true;
                 needs_retry =
                     apply_presence(&cfg, &current_game, library_count, &mut pipe, &status);
             }
@@ -213,6 +236,7 @@ fn worker_loop(
             } => {
                 library_count = count;
                 current_game = None;
+                pending_initial_reassert = false;
                 needs_retry =
                     apply_presence(&cfg, &current_game, library_count, &mut pipe, &status);
             }

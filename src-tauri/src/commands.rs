@@ -259,6 +259,12 @@ pub fn update_game(
         if updated.exclude_from_tracking && state.tracker.clear_active_if_game(&game_id) {
             let _ = app.emit("tracker:session-update", Option::<ActiveSessionInfo>::None);
             tray::refresh_tray_menu(&app, &state.db, None);
+            let count = state
+                .db
+                .list_games(false)
+                .map(|g| g.iter().filter(|x| x.category == "game").count())
+                .unwrap_or(0);
+            state.discord.set_idle(count);
         }
     }
     if patch.title.is_some() || patch.is_hidden.is_some() {
@@ -627,6 +633,11 @@ pub fn get_hotkey_status(state: State<'_, AppState>) -> serde_json::Value {
         "shortcut": state.hotkey.current_shortcut(),
         "registered": state.hotkey.is_registered(),
     })
+}
+
+#[tauri::command]
+pub fn set_hotkey_recording(state: State<'_, AppState>, recording: bool) {
+    state.hotkey.set_recording_paused(recording);
 }
 
 #[tauri::command]

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useShallow } from "zustand/react/shallow";
@@ -85,6 +85,7 @@ export function SettingsView() {
   const [repairingAutostart, setRepairingAutostart] = useState(false);
   const [recordingHotkey, setRecordingHotkey] = useState(false);
   const [hotkeyRegistered, setHotkeyRegistered] = useState<boolean | null>(null);
+  const hotkeyButtonRef = useRef<HTMLButtonElement>(null);
   const [mediaCacheBytes, setMediaCacheBytes] = useState<number | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
   const [copiedDiag, setCopiedDiag] = useState(false);
@@ -109,6 +110,103 @@ export function SettingsView() {
     void api.listHiddenGames().then(setHiddenGames).catch(() => {});
     refreshDiagnostics();
   }, []);
+
+  useEffect(() => {
+    if (!recordingHotkey) return;
+
+    void api.setHotkeyRecording(true).catch(() => {});
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+
+      if (e.key === "Escape" || e.code === "Escape") {
+        setRecordingHotkey(false);
+        return;
+      }
+
+      const isModifierOnly =
+        ["Control", "Alt", "Shift", "Meta", "AltGraph", "OS"].includes(e.key) ||
+        /^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/.test(e.code);
+      if (isModifierOnly) return;
+
+      const parts: string[] = [];
+      if (e.ctrlKey) parts.push("Ctrl");
+      if (e.altKey) parts.push("Alt");
+      if (e.shiftKey) parts.push("Shift");
+      if (e.metaKey) parts.push("Win");
+
+      if (parts.length === 0) {
+        showToast("Include at least one modifier key (Ctrl, Alt, or Shift)", "info");
+        return;
+      }
+
+      let keyName: string | null = null;
+      if (e.code === "Space" || e.key === " ") keyName = "Space";
+      else if (e.code === "Enter" || e.code === "NumpadEnter" || e.key === "Enter") keyName = "Enter";
+      else if (e.code === "Tab" || e.key === "Tab") keyName = "Tab";
+      else if (e.code === "Backquote" || e.key === "`") keyName = "Backquote";
+      else if (/^Key([A-Z])$/.test(e.code)) keyName = e.code.slice(3);
+      else if (/^Digit([0-9])$/.test(e.code)) keyName = e.code.slice(5);
+      else if (/^F([1-9]|1[0-2])$/.test(e.code)) keyName = e.code.toUpperCase();
+      else if (/^F([1-9]|1[0-2])$/.test(e.key)) keyName = e.key.toUpperCase();
+      else if (/^[A-Za-z0-9]$/.test(e.key)) keyName = e.key.toUpperCase();
+
+      if (!keyName) {
+        showToast("Use Space, Tab, Enter, `, F1–F12, A–Z, or 0–9 with a modifier", "info");
+        return;
+      }
+
+      const combo = [...parts, keyName].join("+");
+      setRecordingHotkey(false);
+      setDraft((prev) => (prev ? { ...prev, globalHotkey: combo, globalHotkeyEnabled: true } : prev));
+      const persisted = useGameStore.getState().settings;
+      if (persisted) {
+        void saveSettings({ ...persisted, globalHotkey: combo, globalHotkeyEnabled: true }, true).then(
+          () => {
+            setTimeout(() => {
+              void api
+                .getHotkeyStatus()
+                .then((h) => {
+                  setHotkeyRegistered(h.registered);
+                  showToast(
+                    h.registered
+                      ? `Global overlay shortcut set to ${combo}`
+                      : `Could not bind ${combo} (used by another app)`,
+                    h.registered ? "success" : "error"
+                  );
+                })
+                .catch(() => {});
+            }, 180);
+          }
+        );
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (hotkeyButtonRef.current && hotkeyButtonRef.current.contains(e.target as Node)) {
+        return;
+      }
+      setRecordingHotkey(false);
+    };
+
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    window.addEventListener("keyup", onKeyUp, { capture: true });
+    window.addEventListener("mousedown", onMouseDown, { capture: true });
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
+      window.removeEventListener("keyup", onKeyUp, { capture: true });
+      window.removeEventListener("mousedown", onMouseDown, { capture: true });
+      void api.setHotkeyRecording(false).catch(() => {});
+    };
+  }, [recordingHotkey, saveSettings, showToast]);
 
   if (!draft) {
     return (
@@ -160,62 +258,6 @@ export function SettingsView() {
         void api.getDiscordRpcStatus().then(setDiscordStatus).catch(() => {});
       }, 180);
     }
-  };
-
-  const handleRecordHotkeyKeyDown = (e: React.KeyboardEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.key === "Escape") {
-      setRecordingHotkey(false);
-      return;
-    }
-    const ignoreOnlyMod = ["Control", "Alt", "Shift", "Meta"].includes(e.key);
-    if (ignoreOnlyMod) return;
-
-    const parts: string[] = [];
-    if (e.ctrlKey) parts.push("Ctrl");
-    if (e.altKey) parts.push("Alt");
-    if (e.shiftKey) parts.push("Shift");
-    if (e.metaKey) parts.push("Win");
-
-    if (parts.length === 0) {
-      showToast("Include at least one modifier key (Ctrl, Alt, or Shift)", "info");
-      return;
-    }
-
-    let keyName: string | null = null;
-    if (e.code === "Space" || e.key === " ") keyName = "Space";
-    else if (e.key === "Enter") keyName = "Enter";
-    else if (e.key === "Tab") keyName = "Tab";
-    else if (e.code === "Backquote" || e.key === "`") keyName = "Backquote";
-    else if (/^Key([A-Z])$/.test(e.code)) keyName = e.code.slice(3);
-    else if (/^Digit([0-9])$/.test(e.code)) keyName = e.code.slice(5);
-    else if (/^F([1-9]|1[0-2])$/.test(e.key)) keyName = e.key.toUpperCase();
-    else if (/^[A-Za-z0-9]$/.test(e.key)) keyName = e.key.toUpperCase();
-
-    if (!keyName) {
-      showToast("Use Space, Tab, Enter, `, F1–F12, A–Z, or 0–9 with a modifier", "info");
-      return;
-    }
-
-    const combo = [...parts, keyName].join("+");
-    setRecordingHotkey(false);
-    void applyInstantToggle({ globalHotkey: combo, globalHotkeyEnabled: true }).then(() => {
-      setTimeout(() => {
-        void api
-          .getHotkeyStatus()
-          .then((h) => {
-            setHotkeyRegistered(h.registered);
-            showToast(
-              h.registered
-                ? `Global overlay shortcut set to ${combo}`
-                : `Could not bind ${combo} (used by another app)`,
-              h.registered ? "success" : "error"
-            );
-          })
-          .catch(() => {});
-      }, 150);
-    });
   };
 
   const handleReconnectDiscord = async () => {
@@ -423,16 +465,15 @@ export function SettingsView() {
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
+                    ref={hotkeyButtonRef}
                     type="button"
-                    onClick={() => setRecordingHotkey(true)}
-                    onKeyDown={recordingHotkey ? handleRecordHotkeyKeyDown : undefined}
-                    onBlur={() => setRecordingHotkey(false)}
+                    onClick={() => setRecordingHotkey((v) => !v)}
                     className={`px-3 py-1 rounded-lg font-mono text-[12px] font-bold border btn-tactile ${
                       recordingHotkey
                         ? "pill-ember-active border-[#FF9C6E] animate-pulse"
                         : "bg-white/[0.07] hover:bg-white/[0.13] border-white/[0.14] text-white"
                     }`}
-                    title="Click and press your desired hotkey combination"
+                    title="Click and press your desired hotkey combination (Esc to cancel)"
                   >
                     {recordingHotkey ? "Press keys..." : draft.globalHotkey || "Ctrl+Alt+Space"}
                   </button>

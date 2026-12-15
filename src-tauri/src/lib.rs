@@ -278,7 +278,9 @@ pub fn run() {
             // Standalone floating Spotlight overlay: auto-hide cleanly whenever focus leaves it
             if window.label() == "overlay" {
                 if let WindowEvent::Focused(false) = event {
-                    let _ = window.hide();
+                    if hotkey::should_auto_hide_overlay_on_blur() {
+                        let _ = window.hide();
+                    }
                 }
                 return;
             }
@@ -379,6 +381,7 @@ pub fn run() {
             commands::hide_overlay,
             commands::open_game_from_overlay,
             commands::get_hotkey_status,
+            commands::set_hotkey_recording,
             commands::batch_fetch_missing_hltb,
         ])
         .build(tauri::generate_context!())
