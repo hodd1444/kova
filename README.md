@@ -25,6 +25,7 @@
 ## Windows installation
 
 Download the x64 setup executable from [GitHub Releases](https://github.com/hodd1444/kova/releases/latest). Before upgrading, export your library in Settings → Backup .db and quit Kova from the tray.
+The app doesn't have a code-signing certificate yet, so you'll see a warning when installing the app. To bypass the warning, click on `More Info -> Install Anyway`
 
 ## Development preview
 
